@@ -1,0 +1,127 @@
+package tree;
+
+import model.Keyword;
+import model.Product;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 組員 B 負責
+ * 樹狀結構中的單一節點，負責紀錄父子關係、關鍵字比對計次與分數彙總
+ */
+public class ClothingItem {
+    private String name;
+    private String url;
+    private ClothingItem parent;
+    private List<ClothingItem> children;
+    private List<Keyword> keywords;
+    private double sum;
+    private Product product;
+    private double selfScore;
+    private boolean isProduct;
+
+    public ClothingItem(String name, String url, boolean isProduct) {
+        this.name = name;
+        this.url = url;
+        this.isProduct = isProduct;
+        this.children = new ArrayList<>();
+        this.keywords = new ArrayList<>();
+        this.sum = 0.0;
+        this.selfScore = 0.0;
+    }
+
+    public void addChild(ClothingItem child) {
+        if (child != null) {
+            child.parent = this;
+            this.children.add(child);
+        }
+    }
+
+    /**
+     * TODO (組員 B): 實作關鍵字比對
+     * 1. 對每個傳入的 Keyword 建立獨立副本（避免不同商品共用 count）
+     * 2. 透過 keyword.getType() 判斷：
+     *    - 若為屬性詞（查得到 type）：比對 product.getAttribute(type)，包含則 count = 1，否則 0
+     *    - 若為表外詞（type == null）：在 product.getSearchText() 中用 indexOf 計算出現次數
+     * 3. 呼叫 copy.setCount(count) 並加入 this.keywords
+     */
+    public void matchKeywords(List<Keyword> inputKeywords) {
+        this.keywords.clear();
+        if (inputKeywords == null || product == null) return;
+
+        for (Keyword kw : inputKeywords) {
+            Keyword copy = new Keyword(kw.getName(), kw.getWeight());
+            String type = kw.getType();
+            double count = 0;
+
+            if (type != null) {
+                List<String> attrs = product.getAttribute(type);
+                for (String attr : attrs) {
+                    if (attr != null && attr.equalsIgnoreCase(kw.getName())) {
+                        count = 1;
+                        break;
+                    }
+                }
+            } else {
+                String text = product.getSearchText();
+                int idx = 0;
+                while ((idx = text.indexOf(kw.getName(), idx)) != -1) {
+                    count++;
+                    idx += kw.getName().length();
+                }
+            }
+            copy.setCount(count);
+            this.keywords.add(copy);
+        }
+    }
+
+    /**
+     * TODO (組員 B): 計算節點總分
+     * - 葉節點（或商品節點）：加總 keywords 中各個 getScore()，若有 selfScore 亦可納入
+     * - 中間節點：selfScore + 0.5 * sum(所有子節點的 calculateSum())
+     */
+    public double calculateSum() {
+        double keywordTotal = 0.0;
+        for (Keyword kw : keywords) {
+            keywordTotal += kw.getScore();
+        }
+
+        if (isLeaf()) {
+            this.sum = this.selfScore + keywordTotal;
+            return this.sum;
+        }
+
+        double childTotal = 0.0;
+        for (ClothingItem child : children) {
+            childTotal += child.calculateSum();
+        }
+        this.sum = this.selfScore + keywordTotal + 0.5 * childTotal;
+        return this.sum;
+    }
+
+    public boolean isRoot() { return parent == null; }
+    public boolean isLeaf() { return children == null || children.isEmpty(); }
+    public boolean isProduct() { return isProduct; }
+
+    public int getDepth() {
+        int depth = 0;
+        ClothingItem curr = this.parent;
+        while (curr != null) {
+            depth++;
+            curr = curr.parent;
+        }
+        return depth;
+    }
+
+    public String getName() { return name; }
+    public String getUrl() { return url; }
+    public ClothingItem getParent() { return parent; }
+    public List<ClothingItem> getChildren() { return children; }
+    public Product getProduct() { return product; }
+    public void setProduct(Product product) { this.product = product; }
+    public double getSum() { return sum; }
+    public void setSum(double sum) { this.sum = sum; }
+    public double getSelfScore() { return selfScore; }
+    public void setSelfScore(double selfScore) { this.selfScore = selfScore; }
+    public List<Keyword> getKeywords() { return keywords; }
+}
