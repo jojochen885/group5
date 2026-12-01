@@ -2,6 +2,8 @@ package model;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -16,6 +18,7 @@ public class Keyword {
 
     private static final Map<String, Double> WEIGHT_TABLE = new HashMap<>();
     private static final Map<String, String> TERM_TYPE = new HashMap<>();
+    private static final Map<String, String> REGISTERED_TERMS = new HashMap<>();
 
     static {
         // 服飾核心屬性 (W = 10)
@@ -88,20 +91,26 @@ public class Keyword {
     }
 
     private static void register(String word, double weight, String type) {
-        WEIGHT_TABLE.put(word, weight);
-        TERM_TYPE.put(word, type);
+        String key = normalize(word);
+        WEIGHT_TABLE.put(key, weight);
+        TERM_TYPE.put(key, type);
+        REGISTERED_TERMS.put(key, word);
+    }
+
+    private static String normalize(String word) {
+        return word == null ? "" : word.trim().toLowerCase(Locale.ROOT);
     }
 
     public Keyword(String name, double weight) {
-        this.name = name;
+        this.name = name != null ? name.trim() : "";
         this.weight = weight;
         this.count = 0;
     }
 
     public Keyword(String name) {
-        this.name = name;
+        this.name = name != null ? name.trim() : "";
         // 表外詞預設權重 1.0，組員 A 可依需求調整
-        this.weight = WEIGHT_TABLE.getOrDefault(name, 1.0);
+        this.weight = WEIGHT_TABLE.getOrDefault(normalize(this.name), 1.0);
         this.count = 0;
     }
 
@@ -110,11 +119,11 @@ public class Keyword {
     public double getWeight() { return weight; }
 
     public String getType() {
-        return TERM_TYPE.get(name);
+        return TERM_TYPE.get(normalize(name));
     }
 
     public static Set<String> getRegisteredTerms() {
-        return Collections.unmodifiableSet(TERM_TYPE.keySet());
+        return Collections.unmodifiableSet(new HashSet<>(REGISTERED_TERMS.values()));
     }
 
     public double getScore() {
@@ -125,6 +134,6 @@ public class Keyword {
      * 設定出現次數（套用詞頻上限截斷機制：EffectiveCount = min(RawCount, 10)）
      */
     public void setCount(double count) {
-        this.count = Math.min(count, 10.0);
+        this.count = Math.max(0.0, Math.min(count, 10.0));
     }
 }
