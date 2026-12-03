@@ -10,6 +10,8 @@ import java.util.List;
  */
 public class Product {
     private String url;
+    private String title;
+    private int price;
     private String imageUrl;
     private String source;       // 銷售通路/平台
     private String brand;        // 目標品牌
@@ -26,6 +28,8 @@ public class Product {
         this.url = url;
         this.gender = gender;
         this.category = category;
+        this.title = "";
+        this.price = 0;
         this.styles = new ArrayList<>();
         this.color = new ArrayList<>();
         this.material = new ArrayList<>();
@@ -36,6 +40,12 @@ public class Product {
     // --- Getters & Setters ---
     public String getUrl() { return url; }
     public void setUrl(String url) { this.url = url; }
+
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+
+    public int getPrice() { return price; }
+    public void setPrice(int price) { this.price = price; }
 
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
@@ -56,16 +66,16 @@ public class Product {
     public void setSubCategory(String subCategory) { this.subCategory = subCategory; }
 
     public List<String> getStyles() { return styles; }
-    public void setStyles(List<String> styles) { this.styles = styles; }
+    public void setStyles(List<String> styles) { this.styles = styles != null ? styles : new ArrayList<>(); }
 
     public List<String> getColor() { return color; }
-    public void setColor(List<String> color) { this.color = color; }
+    public void setColor(List<String> color) { this.color = color != null ? color : new ArrayList<>(); }
 
     public List<String> getMaterial() { return material; }
-    public void setMaterial(List<String> material) { this.material = material; }
+    public void setMaterial(List<String> material) { this.material = material != null ? material : new ArrayList<>(); }
 
     public List<String> getSize() { return size; }
-    public void setSize(List<String> size) { this.size = size; }
+    public void setSize(List<String> size) { this.size = size != null ? size : new ArrayList<>(); }
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
@@ -75,6 +85,7 @@ public class Product {
      */
     public String getSearchText() {
         StringBuilder sb = new StringBuilder();
+        if (title != null && !title.isEmpty()) sb.append(title).append(" ");
         if (brand != null) sb.append(brand).append(" ");
         if (gender != null) sb.append(gender).append(" ");
         if (category != null) sb.append(category).append(" ");
