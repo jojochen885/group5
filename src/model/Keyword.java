@@ -27,16 +27,29 @@ public class Keyword {
         register("服裝", 10.0, "核心屬性");
         register("新品", 10.0, "核心屬性");
         register("網購", 10.0, "核心屬性");
+        register("OOTD", 10.0, "核心屬性");
 
         // 銷售通路/平台 (W = 8)
         register("品牌官網", 8.0, "通路");
         register("Dcard穿搭板", 8.0, "通路");
+        register("Dappei", 8.0, "通路");
+        register("StyleHint", 8.0, "通路");
         register("選品店", 8.0, "通路");
 
         // 目標品牌 (W = 6)
         register("AIR SPACE", 6.0, "品牌");
         register("GU", 6.0, "品牌");
         register("UNIQLO", 6.0, "品牌");
+        register("ZARA", 6.0, "品牌");
+        register("H&M", 6.0, "品牌");
+        register("MUJI", 6.0, "品牌");
+        register("無印良品", 6.0, "品牌");
+        register("NET", 6.0, "品牌");
+        register("PAZZO", 6.0, "品牌");
+        register("MEIER.Q", 6.0, "品牌");
+        register("50%", 6.0, "品牌");
+        register("Lativ", 6.0, "品牌");
+        register("OB嚴選", 6.0, "品牌");
 
         // 性別客群 (W = 5)
         register("女裝", 5.0, "性別");
@@ -60,6 +73,8 @@ public class Keyword {
         register("T恤", 4.0, "種類");
         register("針織衫", 4.0, "種類");
         register("連帽衫", 4.0, "種類");
+        register("大衣", 4.0, "種類");
+        register("夾克", 4.0, "種類");
 
         // 穿搭風格 (W = 3)
         register("韓系", 3.0, "風格");
@@ -70,24 +85,50 @@ public class Keyword {
         register("商務正裝", 3.0, "風格");
         register("韓系休閒", 3.0, "風格");
         register("街頭工裝", 3.0, "風格");
+        register("復古", 3.0, "風格");
+        register("文青", 3.0, "風格");
+        register("甜美", 3.0, "風格");
+        register("運動風", 3.0, "風格");
+        register("休閒", 3.0, "風格");
+        register("通勤", 3.0, "風格");
+        register("知性", 3.0, "風格");
+        register("極簡", 3.0, "風格");
+        register("美式", 3.0, "風格");
+        register("街頭", 3.0, "風格");
 
         // 顏色與材質 (W = 2)
         register("黑色", 2.0, "顏色");
         register("白色", 2.0, "顏色");
+        register("米白", 2.0, "顏色");
         register("駝色", 2.0, "顏色");
+        register("卡其", 2.0, "顏色");
         register("藍色", 2.0, "顏色");
+        register("深藍", 2.0, "顏色");
+        register("灰色", 2.0, "顏色");
+        register("咖啡色", 2.0, "顏色");
+        register("杏色", 2.0, "顏色");
         register("羊毛", 2.0, "材質");
         register("鋪棉", 2.0, "材質");
         register("防風防潑水", 2.0, "材質");
         register("紡紗", 2.0, "材質");
+        register("雪紡", 2.0, "材質");
         register("棉質", 2.0, "材質");
+        register("丹寧", 2.0, "材質");
+        register("針織", 2.0, "材質");
+        register("羽絨", 2.0, "材質");
+        register("皮革", 2.0, "材質");
+        register("亞麻", 2.0, "材質");
 
         // 規格尺寸 (W = 1)
+        register("XS", 1.0, "尺寸");
         register("S", 1.0, "尺寸");
         register("M", 1.0, "尺寸");
         register("L", 1.0, "尺寸");
         register("XL", 1.0, "尺寸");
+        register("XXL", 1.0, "尺寸");
         register("Oversized", 1.0, "尺寸");
+        register("Free", 1.0, "尺寸");
+        register("均碼", 1.0, "尺寸");
     }
 
     private static void register(String word, double weight, String type) {
