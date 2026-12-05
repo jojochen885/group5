@@ -19,6 +19,7 @@ public class ClothingItem {
     private Product product;
     private double selfScore;
     private boolean isProduct;
+    private String content;
 
     public ClothingItem(String name, String url, boolean isProduct) {
         this.name = name;
@@ -28,6 +29,12 @@ public class ClothingItem {
         this.keywords = new ArrayList<>();
         this.sum = 0.0;
         this.selfScore = 0.0;
+        this.content = "";
+    }
+
+    public ClothingItem(String name, String url, String content) {
+        this(name, url, false);
+        this.content = (content != null) ? content : "";
     }
 
     public void addChild(ClothingItem child) {
@@ -41,35 +48,31 @@ public class ClothingItem {
      * TODO (組員 B): 實作關鍵字比對
      * 1. 對每個傳入的 Keyword 建立獨立副本（避免不同商品共用 count）
      * 2. 透過 keyword.getType() 判斷：
-     *    - 若為屬性詞（查得到 type）：比對 product.getAttribute(type)，包含則 count = 1，否則 0
-     *    - 若為表外詞（type == null）：在 product.getSearchText() 中用 indexOf 計算出現次數
+     * - 若為屬性詞（查得到 type）：比對 product.getAttribute(type)，包含則 count = 1，否則 0
+     * - 若為表外詞（type == null）：在 product.getSearchText() 中用 indexOf 計算出現次數
      * 3. 呼叫 copy.setCount(count) 並加入 this.keywords
      */
     public void matchKeywords(List<Keyword> inputKeywords) {
         this.keywords.clear();
-        if (inputKeywords == null || product == null) return;
+        if (inputKeywords == null)
+            return;
+        String title = (this.name != null) ? this.name : "";
+        String body = (this.content != null) ? this.content : "";
+        String fullText = (title + " " + body).toLowerCase();
 
         for (Keyword kw : inputKeywords) {
-            Keyword copy = new Keyword(kw.getName(), kw.getWeight());
-            String type = kw.getType();
-            double count = 0;
-
-            if (type != null) {
-                List<String> attrs = product.getAttribute(type);
-                for (String attr : attrs) {
-                    if (attr != null && attr.equalsIgnoreCase(kw.getName())) {
-                        count = 1;
-                        break;
-                    }
-                }
-            } else {
-                String text = product.getSearchText();
-                int idx = 0;
-                while ((idx = text.indexOf(kw.getName(), idx)) != -1) {
-                    count++;
-                    idx += kw.getName().length();
-                }
+            if (kw == null || kw.getName() == null || kw.getName().isEmpty()) {
+                continue;
             }
+            Keyword copy = new Keyword(kw.getName(), kw.getWeight());
+            String target = kw.getName().toLowerCase();
+            double count = 0;
+            int idx = 0;
+            while ((idx = fullText.indexOf(target, idx)) != -1) {
+                count++;
+                idx += target.length();
+            }
+
             copy.setCount(count);
             this.keywords.add(copy);
         }
@@ -86,11 +89,6 @@ public class ClothingItem {
             keywordTotal += kw.getScore();
         }
 
-        if (isLeaf()) {
-            this.sum = this.selfScore + keywordTotal;
-            return this.sum;
-        }
-
         double childTotal = 0.0;
         for (ClothingItem child : children) {
             childTotal += child.calculateSum();
@@ -99,9 +97,17 @@ public class ClothingItem {
         return this.sum;
     }
 
-    public boolean isRoot() { return parent == null; }
-    public boolean isLeaf() { return children == null || children.isEmpty(); }
-    public boolean isProduct() { return isProduct; }
+    public boolean isRoot() {
+        return parent == null;
+    }
+
+    public boolean isLeaf() {
+        return children == null || children.isEmpty();
+    }
+
+    public boolean isProduct() {
+        return isProduct;
+    }
 
     public int getDepth() {
         int depth = 0;
@@ -113,15 +119,55 @@ public class ClothingItem {
         return depth;
     }
 
-    public String getName() { return name; }
-    public String getUrl() { return url; }
-    public ClothingItem getParent() { return parent; }
-    public List<ClothingItem> getChildren() { return children; }
-    public Product getProduct() { return product; }
-    public void setProduct(Product product) { this.product = product; }
-    public double getSum() { return sum; }
-    public void setSum(double sum) { this.sum = sum; }
-    public double getSelfScore() { return selfScore; }
-    public void setSelfScore(double selfScore) { this.selfScore = selfScore; }
-    public List<Keyword> getKeywords() { return keywords; }
+    public String getName() {
+        return name;
+    }
+
+    public String getUrl() {
+        return url;
+    }
+
+    public String getContent() {
+        return content;
+    }
+
+    public ClothingItem getParent() {
+        return parent;
+    }
+
+    public List<ClothingItem> getChildren() {
+        return children;
+    }
+
+    public Product getProduct() {
+        return product;
+    }
+
+    public void setProduct(Product product) {
+        this.product = product;
+    }
+
+    public double getSum() {
+        return sum;
+    }
+
+    public void setSum(double sum) {
+        this.sum = sum;
+    }
+
+    public double getSelfScore() {
+        return selfScore;
+    }
+
+    public void setSelfScore(double selfScore) {
+        this.selfScore = selfScore;
+    }
+
+    public void setContent(String content) {
+        this.content = (content != null) ? content : "";
+    }
+
+    public List<Keyword> getKeywords() {
+        return keywords;
+    }
 }
