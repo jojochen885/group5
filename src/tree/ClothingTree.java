@@ -4,6 +4,7 @@ import model.Keyword;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -30,26 +31,60 @@ public class ClothingTree {
     public String getName() { return name; }
     public ClothingItem getRoot() { return root; }
 
-    public void add(ClothingItem parent, ClothingItem child) {
-        if (parent != null && child != null) {
-            parent.addChild(child);
-            if (child.getUrl() != null && !child.getUrl().isEmpty()) {
-                visitedUrls.add(child.getUrl());
-            }
+    /**
+     * 不帶 URL 去重的新增節點方法
+     */
+    private void add(ClothingItem parent, ClothingItem child) {
+        parent.addChild(child);
+        String url = child.getUrl();
+        if (url != null && !url.isEmpty()) {
+            visitedUrls.add(url);
         }
     }
+
 
     /**
      * 帶 URL 去重的新增節點方法
      */
     public boolean append(ClothingItem parent, ClothingItem child) {
-        if (parent == null || child == null) return false;
+        if (parent == null || child == null) {
+            return false;
+        }
+        if (parent == child) {
+            return false;
+        }
+        if (child.getParent() != null) {
+            return false;
+        }
+        if (wouldCreateCycle(parent, child)) {
+            return false;
+        }
+        if (child == root) {
+            return false;
+        }
+        if (!containsNode(parent)) {
+            return false;
+        }
+
         String url = child.getUrl();
-        if (url != null && !url.isEmpty() && visitedUrls.contains(url)) {
+        if (url != null && !url.isEmpty()
+            && visitedUrls.contains(url)) {
             return false;
         }
         add(parent, child);
+
         return true;
+    }
+
+    private boolean containsNode(ClothingItem node) {
+        ClothingItem current = node;
+        while (current != null) {
+            if (current == root) {
+                return true;
+            }
+            current = current.getParent();
+        }
+        return false;
     }
 
     /**
@@ -111,28 +146,41 @@ public class ClothingTree {
     /**
      * TODO (組員 C): 使用大小為 K 的 Min-Heap 選出分數最高的前 K 名商品（由高到低回傳）
      */
-    public List<ClothingItem> rank(List<ClothingItem> candidates, int k) {
+    
+    public List<ClothingItem> rank(
+        List<ClothingItem> candidates, int k) {
+
         if (candidates == null || candidates.isEmpty() || k <= 0) {
             return new ArrayList<>();
         }
+
         PriorityQueue<ClothingItem> minHeap = new PriorityQueue<>(
             Comparator.comparingDouble(ClothingItem::getSum)
         );
+
         for (ClothingItem item : candidates) {
-            if (item.getSum() <= 0) continue;
+            if (item == null || item.getSum() <= 0) {
+             continue;
+         }
             if (minHeap.size() < k) {
-                minHeap.offer(item);
-            } else if (item.getSum() > minHeap.peek().getSum()) {
+             minHeap.offer(item);
+            }
+            else if (item.getSum() > minHeap.peek().getSum()) {
                 minHeap.poll();
                 minHeap.offer(item);
             }
         }
+
         List<ClothingItem> ranked = new ArrayList<>();
+
         while (!minHeap.isEmpty()) {
-            ranked.add(0, minHeap.poll());
+            ranked.add(minHeap.poll());
         }
+
+        java.util.Collections.reverse(ranked);
         return ranked;
     }
+
 
     public List<ClothingItem> toList() {
         return preOrderTraverse();
@@ -141,21 +189,31 @@ public class ClothingTree {
     /**
      * TODO (組員 C): 依名稱逐層查找節點，例如 findByPath("女裝", "下身", "長裙")
      */
+    
     public ClothingItem findByPath(String... path) {
+        if (path == null || path.length == 0) {
+            return null;
+        }
         ClothingItem current = root;
+
         for (String step : path) {
-            if (current == null) return null;
+            if (current == null || step == null) {
+                return null;
+            }
             ClothingItem next = null;
             for (ClothingItem child : current.getChildren()) {
-                if (child.getName().equalsIgnoreCase(step)) {
+                if (child.getName() != null
+                        && child.getName().equalsIgnoreCase(step)) {
                     next = child;
                     break;
                 }
             }
-            current = next;
+                current = next;
         }
+
         return current;
     }
+
 
     /**
      * 收集指定節點底下的所有商品節點
@@ -179,14 +237,19 @@ public class ClothingTree {
     /**
      * TODO (組員 C): 不指定性別時，在所有子樹中尋找同名品類節點並收集商品
      */
+    
     public List<ClothingItem> findByCategory(String category) {
+        if (category == null || category.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
         List<ClothingItem> matchedNodes = findNodesByName(category);
-        List<ClothingItem> result = new ArrayList<>();
+        LinkedHashSet<ClothingItem> result = new LinkedHashSet<>();
         for (ClothingItem node : matchedNodes) {
             result.addAll(findProductsUnder(node));
         }
-        return result;
+        return new ArrayList<>(result);
     }
+
 
     /**
      * 輔助方法：找出樹中所有名稱符合的分類節點（方便 Manager 設定 selfScore）
@@ -200,4 +263,18 @@ public class ClothingTree {
         }
         return nodes;
     }
+
+    private boolean wouldCreateCycle(ClothingItem parent, ClothingItem child) {
+        ClothingItem current = parent;
+        while (current != null) {
+            if (current == child) {
+                return true;
+            }
+            current = current.getParent();
+        }
+
+    return false;
+    }
+
+
 }

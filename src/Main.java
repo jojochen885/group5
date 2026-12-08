@@ -22,9 +22,9 @@ public class Main {
         ClothingItem bottom = new ClothingItem("下身", "", false);
         ClothingItem longSkirt = new ClothingItem("長裙", "", false);
 
-        mockTree.add(mockTree.getRoot(), women);
-        mockTree.add(women, bottom);
-        mockTree.add(bottom, longSkirt);
+        mockTree.append(mockTree.getRoot(), women);
+        mockTree.append(women, bottom);
+        mockTree.append(bottom, longSkirt);
 
         // 商品 1：日系白色紡紗長裙 (預期分數: 4 + 3 + 2 + 2 = 11)
         Product p1 = new Product("https://example.com/item1", "女裝", "下身");

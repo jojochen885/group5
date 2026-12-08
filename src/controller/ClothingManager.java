@@ -115,10 +115,10 @@ public class ClothingManager {
         String[] categories = {"上衣", "下身", "套裝", "外套", "配件"};
         for (String g : genders) {
             ClothingItem genderNode = new ClothingItem(g, "", false);
-            tree.add(tree.getRoot(), genderNode);
+            tree.append(tree.getRoot(), genderNode);
             for (String c : categories) {
                 ClothingItem catNode = new ClothingItem(c, "", false);
-                tree.add(genderNode, catNode);
+                tree.append(genderNode, catNode);
             }
         }
         // TODO (組員 E & D): 串接 htmlHandler 抓取 seedUrls 並掛載商品節點
