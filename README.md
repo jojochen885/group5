@@ -24,7 +24,7 @@
 
 ### 專案結構與分工 (`src/`)
 
-model/（組員 A 吳佳玹）：Product.java、Keyword.java
+model/（組員 A 吳佳玹）：Product.java、Keyword.java、MainFrame.java
 
 tree/（組員 B 蔡雅卉、組員 C 陳俞喬）：ClothingItem.java、ClothingTree.java
 
