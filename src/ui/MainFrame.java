@@ -1,5 +1,6 @@
 package ui;
 
+import controller.SearchResponse;
 import model.Keyword;
 import model.Product;
 import tree.ClothingItem;
@@ -9,6 +10,7 @@ import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.RoundRectangle2D;
+import java.util.concurrent.ExecutionException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,8 +28,11 @@ public class MainFrame extends JFrame {
     private final Map<String, JCheckBox> extraFilterBoxes = new LinkedHashMap<>();
 
     private JLabel statusLabel;
+    private JPanel relatedKeywordsPanel;
     private JPanel cardsGridPanel;
     private ClothingUIMediator mediator;
+    private Runnable searchAction;
+    private boolean searchInProgress;
 
     // 溫柔日系無印 / 奶茶風調色盤
     private static final Color BG_CREAM = new Color(250, 247, 242);        // 暖燕麥底色
@@ -167,23 +172,37 @@ public class MainFrame extends JFrame {
         sidebar.add(filterGroups, BorderLayout.NORTH);
         sidebar.add(resetBtn, BorderLayout.SOUTH);
 
-        // 右側內容區（狀態提示列 + 可捲動雙欄卡片網格）
+        // 右側內容區（狀態與相關推薦 + 可捲動結果卡片）
         JPanel rightContent = new JPanel(new BorderLayout(0, 12));
         rightContent.setOpaque(false);
 
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setOpaque(false);
+        statusBar.setAlignmentX(Component.LEFT_ALIGNMENT);
         statusLabel = new JLabel("點擊「搜尋穿搭」或勾選左側風格標籤，探索為你排序的服飾單品");
         statusLabel.setFont(getCustomFont(Font.PLAIN, 13));
         statusLabel.setForeground(TEXT_SECONDARY);
         statusBar.add(statusLabel, BorderLayout.WEST);
 
-        // 雙欄網格容器（GridLayout(0, 2, 16, 16) 自動排成兩欄卡片）
-        cardsGridPanel = new JPanel(new GridLayout(0, 2, 16, 16));
+        JPanel rightHeader = new JPanel();
+        rightHeader.setLayout(new BoxLayout(rightHeader, BoxLayout.Y_AXIS));
+        rightHeader.setOpaque(false);
+        rightHeader.add(statusBar);
+
+        relatedKeywordsPanel = new RoundedPanel(16, new Color(248, 242, 234), BORDER_SOFT);
+        relatedKeywordsPanel.setLayout(new FlowLayout(FlowLayout.LEFT, 8, 6));
+        relatedKeywordsPanel.setBorder(new EmptyBorder(6, 10, 6, 10));
+        relatedKeywordsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        relatedKeywordsPanel.setVisible(false);
+        rightHeader.add(Box.createVerticalStrut(8));
+        rightHeader.add(relatedKeywordsPanel);
+
+        // 單欄網格容器，卡片依序垂直排列並填滿右側寬度
+        cardsGridPanel = new JPanel(new GridLayout(0, 1, 0, 16));
         cardsGridPanel.setBackground(BG_CREAM);
 
         // 包一層 BorderLayout.NORTH 防止卡片在只有 1~2 張時被垂直拉長
-        JPanel gridTopAnchor = new JPanel(new BorderLayout());
+        JPanel gridTopAnchor = new ScrollablePanel(new BorderLayout());
         gridTopAnchor.setBackground(BG_CREAM);
         gridTopAnchor.add(cardsGridPanel, BorderLayout.NORTH);
 
@@ -193,7 +212,7 @@ public class MainFrame extends JFrame {
         scrollPane.getVerticalScrollBar().setUnitIncrement(16);
         scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
 
-        rightContent.add(statusBar, BorderLayout.NORTH);
+        rightContent.add(rightHeader, BorderLayout.NORTH);
         rightContent.add(scrollPane, BorderLayout.CENTER);
 
         bodyContainer.add(sidebar, BorderLayout.WEST);
@@ -205,9 +224,39 @@ public class MainFrame extends JFrame {
 
         // 3. 事件監聽綁定
         Runnable doSearch = () -> {
-            List<ClothingItem> results = mediator.onSearchAction();
-            renderResults(results);
+            if (searchInProgress) {
+                return;
+            }
+            searchInProgress = true;
+            statusLabel.setText("正在搜尋服飾商品...");
+            new SwingWorker<SearchResponse, Void>() {
+                @Override
+                protected SearchResponse doInBackground() {
+                    return mediator.onSearchAction();
+                }
+
+                @Override
+                protected void done() {
+                    try {
+                        renderResults(get());
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        statusLabel.setText("搜尋遭到中斷，請再試一次");
+                    } catch (ExecutionException e) {
+                        Throwable cause = e.getCause() != null ? e.getCause() : e;
+                        e.printStackTrace();
+                        String errorMessage = "搜尋失敗：" + cause.getClass().getSimpleName()
+                                + "：" + cause.getMessage();
+                        statusLabel.setText(errorMessage);
+                        JOptionPane.showMessageDialog(MainFrame.this,
+                                errorMessage, "搜尋錯誤", JOptionPane.ERROR_MESSAGE);
+                    } finally {
+                        searchInProgress = false;
+                    }
+                }
+            }.execute();
         };
+        searchAction = doSearch;
 
         searchBtn.addActionListener(e -> doSearch.run());
         keywordField.addKeyListener(new KeyAdapter() {
@@ -241,6 +290,9 @@ public class MainFrame extends JFrame {
             statusLabel.setText("已清除所有條件，請重新輸入關鍵字或勾選風格");
             renderWelcomeState();
         });
+
+        keywordField.setText("日系 寬褲");
+        doSearch.run();
     }
 
     private JLabel createSectionTitle(String title) {
@@ -271,6 +323,7 @@ public class MainFrame extends JFrame {
     }
 
     private void renderWelcomeState() {
+        updateRelatedKeywords(java.util.Collections.emptyList());
         cardsGridPanel.removeAll();
         cardsGridPanel.setLayout(new BorderLayout());
 
@@ -297,11 +350,20 @@ public class MainFrame extends JFrame {
         cardsGridPanel.repaint();
     }
 
-    private void renderResults(List<ClothingItem> results) {
+    private void renderResults(SearchResponse response) {
+        List<ClothingItem> results = response != null
+                ? response.getResults()
+                : java.util.Collections.emptyList();
+        List<String> relatedKeywords = response != null
+                ? response.getRelatedKeywords()
+                : java.util.Collections.emptyList();
+        updateRelatedKeywords(relatedKeywords);
+        String cacheText = response != null && response.isFromCache() ? "（使用本機快取）" : "";
         cardsGridPanel.removeAll();
 
         if (results == null || results.isEmpty()) {
-            statusLabel.setText("搜尋完成：共找到 0 筆符合條件的服飾單品");
+            statusLabel.setText("搜尋完成：共找到 0 筆符合條件的服飾單品"
+                    + cacheText);
             cardsGridPanel.setLayout(new BorderLayout());
 
             RoundedPanel emptyCard = new RoundedPanel(20, BG_CARD, BORDER_SOFT);
@@ -328,9 +390,10 @@ public class MainFrame extends JFrame {
             return;
         }
 
-        // 切換為雙欄卡片網格排版
-        cardsGridPanel.setLayout(new GridLayout(0, 2, 16, 16));
-        statusLabel.setText(String.format("已為你精選出前 %d 名最適配單品（依關鍵字加權總分由高到低排序）", results.size()));
+        // 切換為單欄卡片網格排版
+        cardsGridPanel.setLayout(new GridLayout(0, 1, 0, 16));
+        statusLabel.setText(String.format("已為你精選出前 %d 名最適配單品（依關鍵字加權總分由高到低排序）%s",
+                results.size(), cacheText));
 
         double maxScore = results.get(0).getSum() > 0 ? results.get(0).getSum() : 1.0;
 
@@ -341,6 +404,46 @@ public class MainFrame extends JFrame {
 
         cardsGridPanel.revalidate();
         cardsGridPanel.repaint();
+    }
+
+    private void updateRelatedKeywords(List<String> keywords) {
+        relatedKeywordsPanel.removeAll();
+        if (keywords == null || keywords.isEmpty()) {
+            relatedKeywordsPanel.setVisible(false);
+            relatedKeywordsPanel.setMaximumSize(new Dimension(
+                    Integer.MAX_VALUE, relatedKeywordsPanel.getPreferredSize().height));
+            relatedKeywordsPanel.revalidate();
+            relatedKeywordsPanel.repaint();
+            return;
+        }
+
+        JLabel heading = new JLabel("相關推薦｜點選關鍵字直接搜尋");
+        heading.setFont(getCustomFont(Font.BOLD, 12));
+        heading.setForeground(TEXT_PRIMARY);
+        relatedKeywordsPanel.add(heading);
+
+        for (String keyword : keywords) {
+            if (keyword == null || keyword.isBlank()) {
+                continue;
+            }
+            RoundedButton keywordButton = new RoundedButton(
+                    keyword, Color.WHITE, new Color(229, 211, 193), ACCENT_CARAMEL, 14);
+            keywordButton.setFont(getCustomFont(Font.BOLD, 12));
+            keywordButton.setHoverTextColor(ACCENT_CARAMEL);
+            keywordButton.setBorderColor(new Color(220, 205, 190));
+            keywordButton.setMargin(new Insets(5, 12, 5, 12));
+            keywordButton.addActionListener(e -> {
+                keywordField.setText(keyword);
+                searchAction.run();
+            });
+            relatedKeywordsPanel.add(keywordButton);
+        }
+
+        relatedKeywordsPanel.setVisible(relatedKeywordsPanel.getComponentCount() > 1);
+        relatedKeywordsPanel.setMaximumSize(new Dimension(
+                Integer.MAX_VALUE, relatedKeywordsPanel.getPreferredSize().height));
+        relatedKeywordsPanel.revalidate();
+        relatedKeywordsPanel.repaint();
     }
 
     private JPanel createProductCard(ClothingItem item, int rank, double maxScore) {
@@ -425,7 +528,16 @@ public class MainFrame extends JFrame {
 
         JLabel urlLabel = new JLabel(item.getUrl());
         urlLabel.setFont(getCustomFont(Font.PLAIN, 11));
-        urlLabel.setForeground(TEXT_SECONDARY);
+        urlLabel.setForeground(new Color(120, 85, 58));
+        urlLabel.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        urlLabel.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e)) {
+                    openBrowser(item.getUrl());
+                }
+            }
+        });
 
         RoundedButton visitBtn = new RoundedButton("前往商品頁 →", PILL_BG, ACCENT_CARAMEL, PILL_TEXT, 14);
         visitBtn.setHoverTextColor(Color.WHITE);
@@ -457,6 +569,10 @@ public class MainFrame extends JFrame {
     private void openBrowser(String url) {
         if (url == null || url.isEmpty()) return;
         try {
+            if (!Desktop.isDesktopSupported()) {
+                JOptionPane.showMessageDialog(this, "此裝置不支援開啟瀏覽器。");
+                return;
+            }
             Desktop.getDesktop().browse(URI.create(url));
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "無法開啟連結：" + url);
@@ -531,6 +647,39 @@ public class MainFrame extends JFrame {
             }
             g2.dispose();
             super.paintComponent(g);
+        }
+    }
+
+    private static class ScrollablePanel extends JPanel implements Scrollable {
+        private ScrollablePanel(LayoutManager layout) {
+            super(layout);
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return 16;
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return orientation == SwingConstants.VERTICAL
+                    ? Math.max(16, visibleRect.height - 16)
+                    : Math.max(16, visibleRect.width - 16);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
         }
     }
 

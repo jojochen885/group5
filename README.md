@@ -4,7 +4,7 @@
 
 本系統是一款專為服飾選購設計的智慧搜尋排序引擎。系統透過樹狀結構爬取公開服飾品牌與穿搭社群網頁，結合多階層關鍵字加權演算法與防刷機制，自動解析並重排序頁面，精準呈現兼具風格調性、穿搭場合與身型修飾的最佳推薦結果。
 
-> **目前進度：**上述內容為專案目標。目前程式以 Mock 商品資料驗證搜尋與排序流程；爬蟲與商品資料整合、防刷機制，以及穿搭場合和身型修飾推薦仍需後續實作。
+> **目前進度：**程式支援 Tavily 網頁搜尋、商品子頁面擷取、母子頁樹狀加權排名、LCS 相關關鍵字建議與本機檔案快取；Mock 商品資料仍保留作為離線驗證及備援。
 
 ## 系統架構
 
@@ -16,11 +16,11 @@
 | 控制與協調 | `controller/` | `ClothingFacade` 提供搜尋入口；`SearchKeywordCommand` 封裝搜尋命令；`ClothingManager` 負責關鍵字斷詞、候選商品篩選、計分與跨樹結果合併。 |
 | 樹狀資料結構 | `tree/` | `ClothingTree` 管理分類與商品節點、查找及 Top-K 排名；`ClothingItem` 儲存節點關係並計算商品關鍵字分數。 |
 | 領域模型 | `model/` | `Product` 儲存商品屬性；`Keyword` 管理關鍵字類型、權重與分數。 |
-| 網頁處理 | `crawler/` | `HTMLHandler` 負責 HTTP 讀取、HTML 文字處理及連結擷取；與商品資料的完整解析和建樹整合仍待完成。 |
+| 網頁處理 | `crawler/` | `TavilySearcher` 取得搜尋結果及 URL；`ScrapeRouter` 分流 GU/Uniqlo JSON、動態網站和一般 HTML；`HTMLHandler` 擷取最多四個商品子頁及相關詞。 |
 
 ### 主要搜尋流程
 
-`MainFrame` → `ClothingUIMediator` → `ViewController` → `ClothingFacade` → `SearchKeywordCommand` → `ClothingManager` → `ClothingTree` / `ClothingItem` → 回傳排序結果至 UI。
+`MainFrame` → `ClothingUIMediator` → `ViewController` → `ClothingFacade` → `ClothingManager` → Tavily/爬蟲 → `ClothingTree` / `ClothingItem` → 後序加權排名與 LCS 相關詞 → UI。一般母網頁作為商品子頁的父節點；網路結果不可用時使用相同查詢的本機快取，並可退回已載入的本機樹資料。
 
 ### 專案結構與分工 (`src/`)
 
@@ -45,6 +45,20 @@ New-Item -ItemType Directory -Force -Path bin | Out-Null
 $sourceFiles = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
 javac -encoding UTF-8 -d bin $sourceFiles
 java -cp bin Main
+```
+
+### Tavily API 設定
+
+線上搜尋需設定 `TAVILY_API_KEY` 環境變數，或將 `src/resources/tavily.properties.example` 複製為專案根目錄的 `tavily.properties` 並填入金鑰。桌面介面啟動時會自動搜尋「日系 寬褲」；若本機已有相同查詢快取，會立即顯示，否則執行線上搜尋。搜尋成功的結果會寫入 `cache/search_cache.txt`，重啟後仍可讀取；要重新抓取同一查詢，請刪除快取檔後再搜尋；未命中快取而線上結果不可用時，會退回已載入的本機樹資料。
+
+### 搜尋管線測試
+
+```powershell
+New-Item -ItemType Directory -Force -Path bin | Out-Null
+$sourceFiles = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+javac -encoding UTF-8 -d bin ($sourceFiles + (Get-ChildItem -Path . -Filter SearchPipelineTest.java | ForEach-Object { $_.FullName }))
+java -ea -cp bin SearchPipelineTest
+java -ea -cp bin crawler.TavilySearcherParsingTest
 ```
 
 ### Bash

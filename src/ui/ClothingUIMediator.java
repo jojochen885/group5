@@ -1,7 +1,6 @@
 package ui;
 
-import tree.ClothingItem;
-import java.util.List;
+import controller.SearchResponse;
 
 /**
  * 組員 E 負責
@@ -14,7 +13,7 @@ public class ClothingUIMediator {
         this.ui = ui;
     }
 
-    public List<ClothingItem> onSearchAction() {
+    public SearchResponse onSearchAction() {
         StringBuilder query = new StringBuilder();
         if (ui != null) {
             String text = ui.getKeywordText();

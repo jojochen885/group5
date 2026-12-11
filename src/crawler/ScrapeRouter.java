@@ -21,16 +21,7 @@ public class ScrapeRouter {
     private static final Pattern JSON_STYLE_TEXT_PATTERN =
             Pattern.compile("\"styleText\"\\s*:\\s*\"([^\"]+)\"");
 
-    // 隱藏屬性（CLAPTW 等網站的 ng-click / name:）
-    private static final Pattern NG_CLICK_NAME_PATTERN =
-            Pattern.compile("sendGaProductClick\\([^)]*,\\s*\"([^\"]+)\"\\s*\\)");
-    private static final Pattern NAME_FIELD_PATTERN =
-            Pattern.compile("\\bname\\s*:\\s*['\"]([^'\"]+)['\"]");
-
     // 額外 JSON 屬性抽取設定（只在內嵌 JSON 結構中比對 "key":"value"，不會誤抓 HTML 標籤屬性）
-    private static final Pattern NG_STATE_BLOCK_PATTERN =
-            Pattern.compile("<script[^>]*id=[\"']ng-state[\"'][^>]*>(.*?)</script>",
-                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final List<String> EXTRA_JSON_KEYS = List.of(
             "name",
             "material",
@@ -111,7 +102,7 @@ public class ScrapeRouter {
             combined.append(bodyText);
         }
 
-        return combined.toString().replaceAll("\\s+", " ").trim();
+        return collapseWhitespace(combined.toString());
     }
 
     // 判斷是否為 Uniqlo 和 GU 台灣商品網址或 API 網址
@@ -206,7 +197,7 @@ public class ScrapeRouter {
             }
             sb.append(String.join(" ", styles));
         }
-        return sb.toString().replaceAll("\\s+", " ").trim();
+        return collapseWhitespace(sb.toString());
     }
 
     /**
@@ -224,29 +215,96 @@ public class ScrapeRouter {
 
         Set<String> collected = new LinkedHashSet<>();
         for (String key : EXTRA_JSON_KEYS) {
-            Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]+)\"");
-            Matcher m = p.matcher(jsonPayload);
-            while (m.find()) {
-                String value = decodeUnicodeEscapes(m.group(1)).trim();
+            String field = "\"" + key + "\"";
+            int searchFrom = 0;
+            while (searchFrom < jsonPayload.length()) {
+                int fieldStart = jsonPayload.indexOf(field, searchFrom);
+                if (fieldStart < 0) {
+                    break;
+                }
+                int valueStart = skipWhitespace(jsonPayload, fieldStart + field.length());
+                if (valueStart >= jsonPayload.length() || jsonPayload.charAt(valueStart) != ':') {
+                    searchFrom = fieldStart + field.length();
+                    continue;
+                }
+                valueStart = skipWhitespace(jsonPayload, valueStart + 1);
+                if (valueStart >= jsonPayload.length() || jsonPayload.charAt(valueStart) != '"') {
+                    searchFrom = fieldStart + field.length();
+                    continue;
+                }
+                int valueEnd = findUnescapedQuote(jsonPayload, valueStart + 1);
+                if (valueEnd < 0) {
+                    break;
+                }
+                String value = decodeUnicodeEscapes(jsonPayload.substring(valueStart + 1, valueEnd)).trim();
                 if (!value.isEmpty()) {
                     collected.add(value);
                 }
+                searchFrom = valueEnd + 1;
             }
         }
 
-        return String.join(" ", collected).replaceAll("\\s+", " ").trim();
+        return collapseWhitespace(String.join(" ", collected));
+    }
+
+    private int skipWhitespace(String text, int start) {
+        int position = start;
+        while (position < text.length() && Character.isWhitespace(text.charAt(position))) {
+            position++;
+        }
+        return position;
+    }
+
+    private int findUnescapedQuote(String text, int start) {
+        for (int i = start; i < text.length(); i++) {
+            if (text.charAt(i) == '"' && (i == start || text.charAt(i - 1) != '\\')) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // 優先取出 <script id="ng-state"> 內的 JSON 字串；若無 ng-state 則退回整份 HTML 做 JSON 鍵值比對
     private String resolveEmbeddedJsonPayload(String html) {
-        if (!html.contains("ng-state")) {
+        if (html == null || html.isEmpty()) {
+            return "";
+        }
+        int statePosition = indexOfIgnoreCase(html, "ng-state", 0);
+        if (statePosition < 0) {
             return html;
         }
-        Matcher scriptMatcher = NG_STATE_BLOCK_PATTERN.matcher(html);
-        if (scriptMatcher.find()) {
-            return scriptMatcher.group(1);
+        int scriptStart = lastIndexOfIgnoreCase(html, "<script", statePosition);
+        int openingTagEnd = scriptStart >= 0 ? html.indexOf('>', scriptStart) : -1;
+        if (scriptStart < 0 || openingTagEnd < 0) {
+            return "";
+        }
+        String openingTag = html.substring(scriptStart, openingTagEnd + 1).toLowerCase(Locale.ROOT);
+        if (!openingTag.contains("id=\"ng-state\"") && !openingTag.contains("id='ng-state'")) {
+            return "";
+        }
+        int closingTag = indexOfIgnoreCase(html, "</script", openingTagEnd + 1);
+        if (closingTag >= 0) {
+            return html.substring(openingTagEnd + 1, closingTag);
         }
         return "";
+    }
+
+    private int indexOfIgnoreCase(String text, String target, int start) {
+        for (int i = start; i <= text.length() - target.length(); i++) {
+            if (text.regionMatches(true, i, target, 0, target.length())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int lastIndexOfIgnoreCase(String text, String target, int start) {
+        for (int i = start - target.length(); i >= 0; i--) {
+            if (text.regionMatches(true, i, target, 0, target.length())) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     /**
@@ -275,7 +333,7 @@ public class ScrapeRouter {
         if (url != null && url.toLowerCase(Locale.ROOT).contains("claptw.com")) {
             return true;
         }
-        return html.contains("sendGaProductClick");
+        return html != null && html.contains("sendGaProductClick");
     }
 
     private String extractHiddenAttributes(String html) {
@@ -284,23 +342,90 @@ public class ScrapeRouter {
         }
         StringBuilder extracted = new StringBuilder();
 
-        Matcher clickMatcher = NG_CLICK_NAME_PATTERN.matcher(html);
-        while (clickMatcher.find()) {
-            String name = clickMatcher.group(1).trim();
-            if (!name.isEmpty()) {
-                extracted.append(name).append(" ");
+        String clickMarker = "sendGaProductClick(";
+        int searchFrom = 0;
+        while (searchFrom < html.length()) {
+            int callStart = html.indexOf(clickMarker, searchFrom);
+            if (callStart < 0) {
+                break;
             }
+            int argumentsStart = callStart + clickMarker.length();
+            int callEnd = html.indexOf(')', argumentsStart);
+            if (callEnd < 0) {
+                break;
+            }
+            int lastComma = html.lastIndexOf(',', callEnd);
+            if (lastComma >= argumentsStart) {
+                int valueStart = skipWhitespace(html, lastComma + 1);
+                if (valueStart < callEnd && html.charAt(valueStart) == '"') {
+                    int valueEnd = html.indexOf('"', valueStart + 1);
+                    if (valueEnd >= 0 && valueEnd < callEnd
+                            && skipWhitespace(html, valueEnd + 1) == callEnd
+                            && valueEnd > valueStart + 1) {
+                        extracted.append(html, valueStart + 1, valueEnd).append(' ');
+                    }
+                }
+            }
+            searchFrom = callEnd + 1;
         }
 
-        Matcher nameMatcher = NAME_FIELD_PATTERN.matcher(html);
-        while (nameMatcher.find()) {
-            String name = nameMatcher.group(1).trim();
-            if (!name.isEmpty()) {
-                extracted.append(name).append(" ");
+        searchFrom = 0;
+        while (searchFrom < html.length()) {
+            int nameStart = html.indexOf("name", searchFrom);
+            if (nameStart < 0) {
+                break;
             }
+            int nameEnd = nameStart + "name".length();
+            if ((nameStart > 0 && isWordCharacter(html.charAt(nameStart - 1)))
+                    || (nameEnd < html.length() && isWordCharacter(html.charAt(nameEnd)))) {
+                searchFrom = nameEnd;
+                continue;
+            }
+            int colon = skipWhitespace(html, nameEnd);
+            if (colon >= html.length() || html.charAt(colon) != ':') {
+                searchFrom = nameEnd;
+                continue;
+            }
+            int valueStart = skipWhitespace(html, colon + 1);
+            if (valueStart >= html.length()
+                    || (html.charAt(valueStart) != '"' && html.charAt(valueStart) != '\'')) {
+                searchFrom = nameEnd;
+                continue;
+            }
+            char quote = html.charAt(valueStart);
+            int valueEnd = html.indexOf(quote, valueStart + 1);
+            if (valueEnd < 0) {
+                break;
+            }
+            if (valueEnd > valueStart + 1) {
+                extracted.append(html, valueStart + 1, valueEnd).append(' ');
+            }
+            searchFrom = valueEnd + 1;
         }
 
-        return extracted.toString().replaceAll("\\s+", " ").trim();
+        return collapseWhitespace(extracted.toString());
+    }
+
+    private boolean isWordCharacter(char character) {
+        return Character.isLetterOrDigit(character) || character == '_';
+    }
+
+    private String collapseWhitespace(String text) {
+        StringBuilder collapsed = new StringBuilder(text.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < text.length(); i++) {
+            char current = text.charAt(i);
+            if (Character.isWhitespace(current)) {
+                pendingSpace = collapsed.length() > 0;
+            } else {
+                if (pendingSpace) {
+                    collapsed.append(' ');
+                    pendingSpace = false;
+                }
+                collapsed.append(current);
+            }
+        }
+        return collapsed.toString();
     }
 
     private boolean isValidContent(String text) {
@@ -316,7 +441,16 @@ public class ScrapeRouter {
             if (snippets == null || snippets.isEmpty()) {
                 return "";
             }
-            return String.join(" ", snippets).replaceAll("\\s+", " ").trim();
+            StringBuilder combined = new StringBuilder();
+            for (String snippet : snippets) {
+                if (snippet != null && !snippet.isBlank()) {
+                    if (combined.length() > 0) {
+                        combined.append(' ');
+                    }
+                    combined.append(snippet);
+                }
+            }
+            return collapseWhitespace(combined.toString());
         } catch (Exception e) {
             System.err.println("[ScrapeRouter] Tavily fallback failed for query \"" + query + "\": " + e.getMessage());
             return "";
