@@ -1,0 +1,268 @@
+package controller;
+
+import model.Keyword;
+import model.Product;
+import tree.ClothingItem;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SearchCacheStore {
+    private static final String HEADER = "WEAR-FINDER-CACHE\t1";
+    private static final char LIST_SEPARATOR = '\u001f';
+
+    private final Path file;
+
+    public SearchCacheStore(Path file) {
+        if (file == null) {
+            throw new IllegalArgumentException("Cache file path is required.");
+        }
+        this.file = file;
+    }
+
+    public Map<String, SearchResponse> load() {
+        Map<String, SearchResponse> cache = new LinkedHashMap<>();
+        if (!Files.isRegularFile(file)) {
+            return cache;
+        }
+
+        try {
+            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            if (lines.isEmpty() || !HEADER.equals(lines.get(0))) {
+                System.err.println("[SearchCacheStore] Unsupported or empty cache file: " + file);
+                return cache;
+            }
+            parseLines(lines, cache);
+        } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+            System.err.println("[SearchCacheStore] Could not load cache " + file + ": " + e.getMessage());
+            cache.clear();
+        }
+        return cache;
+    }
+
+    private void parseLines(List<String> lines, Map<String, SearchResponse> cache) {
+        String key = null;
+        List<String> relatedKeywords = null;
+        List<ClothingItem> results = null;
+        ClothingItem currentItem = null;
+        Product currentProduct = null;
+
+        for (int lineNumber = 1; lineNumber < lines.size(); lineNumber++) {
+            String[] fields = lines.get(lineNumber).split("\t", -1);
+            switch (fields[0]) {
+                case "S":
+                    requireFieldCount(fields, 2);
+                    if (key != null || currentItem != null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    key = decode(fields[1]);
+                    relatedKeywords = new ArrayList<>();
+                    results = new ArrayList<>();
+                    break;
+                case "R":
+                    requireEntry(key, relatedKeywords, lineNumber);
+                    requireFieldCount(fields, 2);
+                    relatedKeywords.add(decode(fields[1]));
+                    break;
+                case "I":
+                    requireEntry(key, results, lineNumber);
+                    requireFieldCount(fields, 6);
+                    if (currentItem != null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    currentItem = new ClothingItem(decode(fields[1]), decode(fields[2]), true);
+                    currentItem.setSum(parseDouble(fields[3]));
+                    currentItem.setSelfScore(parseDouble(fields[4]));
+                    currentItem.setContent(decode(fields[5]));
+                    currentProduct = null;
+                    break;
+                case "D":
+                    requireFieldCount(fields, 15);
+                    if (currentItem == null || currentProduct != null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    currentProduct = new Product(
+                            decode(fields[1]), decode(fields[6]), decode(fields[7]));
+                    currentProduct.setTitle(decode(fields[2]));
+                    currentProduct.setPrice(Integer.parseInt(fields[3]));
+                    currentProduct.setImageUrl(decode(fields[4]));
+                    currentProduct.setSource(decode(fields[5]));
+                    currentProduct.setBrand(decode(fields[8]));
+                    currentProduct.setSubCategory(decode(fields[9]));
+                    currentProduct.setStyles(decodeList(fields[10]));
+                    currentProduct.setColor(decodeList(fields[11]));
+                    currentProduct.setMaterial(decodeList(fields[12]));
+                    currentProduct.setSize(decodeList(fields[13]));
+                    currentProduct.setDescription(decode(fields[14]));
+                    currentItem.setProduct(currentProduct);
+                    break;
+                case "K":
+                    requireFieldCount(fields, 4);
+                    if (currentItem == null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    Keyword keyword = new Keyword(decode(fields[1]), parseDouble(fields[2]));
+                    keyword.setCount(parseDouble(fields[3]));
+                    currentItem.getKeywords().add(keyword);
+                    break;
+                case "E":
+                    requireFieldCount(fields, 1);
+                    if (currentItem == null || results == null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    results.add(currentItem);
+                    currentItem = null;
+                    currentProduct = null;
+                    break;
+                case "Z":
+                    requireFieldCount(fields, 1);
+                    if (key == null || currentItem != null || relatedKeywords == null || results == null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    cache.put(key, new SearchResponse(results, relatedKeywords, false));
+                    key = null;
+                    relatedKeywords = null;
+                    results = null;
+                    break;
+                default:
+                    throw invalidRecord(lineNumber);
+            }
+        }
+        if (key != null || currentItem != null) {
+            throw new IllegalStateException("Cache file ends with an incomplete entry.");
+        }
+    }
+
+    private void requireEntry(String key, Object state, int lineNumber) {
+        if (key == null || state == null) {
+            throw invalidRecord(lineNumber);
+        }
+    }
+
+    private void requireFieldCount(String[] fields, int expected) {
+        if (fields.length != expected) {
+            throw new IllegalArgumentException("Invalid cache record.");
+        }
+    }
+
+    private IllegalArgumentException invalidRecord(int lineNumber) {
+        return new IllegalArgumentException("Invalid cache record on line " + (lineNumber + 1) + ".");
+    }
+
+    private double parseDouble(String value) {
+        double parsed = Double.parseDouble(value);
+        if (Double.isNaN(parsed) || Double.isInfinite(parsed)) {
+            throw new IllegalArgumentException("Non-finite score in cache.");
+        }
+        return parsed;
+    }
+
+    public void save(Map<String, SearchResponse> cache) {
+        if (cache == null) {
+            throw new IllegalArgumentException("Cache data is required.");
+        }
+        Path absoluteFile = file.toAbsolutePath();
+        Path directory = absoluteFile.getParent();
+        Path temporaryFile = null;
+        try {
+            Files.createDirectories(directory);
+            temporaryFile = Files.createTempFile(directory, "search-cache-", ".tmp");
+            List<String> lines = new ArrayList<>();
+            lines.add(HEADER);
+            for (Map.Entry<String, SearchResponse> entry : cache.entrySet()) {
+                appendResponse(lines, entry.getKey(), entry.getValue());
+            }
+            Files.write(temporaryFile, lines, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporaryFile, absoluteFile,
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporaryFile, absoluteFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            System.err.println("[SearchCacheStore] Could not save cache " + absoluteFile + ": " + e.getMessage());
+        } finally {
+            if (temporaryFile != null) {
+                try {
+                    Files.deleteIfExists(temporaryFile);
+                } catch (IOException e) {
+                    System.err.println("[SearchCacheStore] Could not remove temporary cache file: " + e.getMessage());
+                }
+            }
+        }
+    }
+
+    private void appendResponse(List<String> lines, String key, SearchResponse response) {
+        if (response == null) {
+            return;
+        }
+        lines.add("S\t" + encode(key));
+        for (String relatedKeyword : response.getRelatedKeywords()) {
+            lines.add("R\t" + encode(relatedKeyword));
+        }
+        for (ClothingItem item : response.getResults()) {
+            lines.add("I\t" + encode(item.getName()) + "\t" + encode(item.getUrl()) + "\t"
+                    + item.getSum() + "\t" + item.getSelfScore() + "\t" + encode(item.getContent()));
+            appendProduct(lines, item.getProduct());
+            for (Keyword keyword : item.getKeywords()) {
+                lines.add("K\t" + encode(keyword.getName()) + "\t" + keyword.getWeight()
+                        + "\t" + keyword.getCount());
+            }
+            lines.add("E");
+        }
+        lines.add("Z");
+    }
+
+    private void appendProduct(List<String> lines, Product product) {
+        if (product == null) {
+            return;
+        }
+        lines.add("D\t" + encode(product.getUrl()) + "\t" + encode(product.getTitle()) + "\t"
+                + product.getPrice() + "\t" + encode(product.getImageUrl()) + "\t"
+                + encode(product.getSource()) + "\t" + encode(product.getGender()) + "\t"
+                + encode(product.getCategory()) + "\t" + encode(product.getBrand()) + "\t"
+                + encode(product.getSubCategory()) + "\t" + encodeList(product.getStyles()) + "\t"
+                + encodeList(product.getColor()) + "\t" + encodeList(product.getMaterial()) + "\t"
+                + encodeList(product.getSize()) + "\t" + encode(product.getDescription()));
+    }
+
+    private String encodeList(List<String> values) {
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < values.size(); i++) {
+            if (i > 0) {
+                joined.append(LIST_SEPARATOR);
+            }
+            joined.append(encode(values.get(i)));
+        }
+        return joined.toString();
+    }
+
+    private List<String> decodeList(String value) {
+        List<String> decoded = new ArrayList<>();
+        if (value.isEmpty()) {
+            return decoded;
+        }
+        for (String item : value.split(String.valueOf(LIST_SEPARATOR), -1)) {
+            decoded.add(decode(item));
+        }
+        return decoded;
+    }
+
+    private String encode(String value) {
+        String safeValue = value != null ? value : "";
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(safeValue.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String decode(String value) {
+        return new String(Base64.getUrlDecoder().decode(value), StandardCharsets.UTF_8);
+    }
+}

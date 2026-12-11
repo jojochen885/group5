@@ -1,6 +1,7 @@
 package crawler;
 
 import model.Product;
+import model.Keyword;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.IOException;
@@ -17,8 +18,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.HashSet;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
 import java.text.Normalizer;
 
 /**
@@ -83,19 +85,46 @@ public class HTMLHandler {
      */
     public String getBody(String html) {
         if (html == null || html.isEmpty()) return "";
-        //把 <script>...</script> 整段 JavaScript 程式碼替換成一個空白
-        String text = html.replaceAll("(?is)<script.*?>.*?</script>", " ");
-        //把 <style>...</style> 整段 CSS 樣式替換成一個空白，原因跟上面一樣，避免 CSS 語法混進純文字裡
-        text = text.replaceAll("(?is)<style.*?>.*?</style>", " ");
-        //移除單行與跨多行的 HTML 註解 <!--$-->
-        text = text.replaceAll("(?s)<!--.*?-->", " ");
-        //避免>小於符號被判斷錯誤
-        text = text.replaceAll("(?s)=\"([^\"]*?)>([^\"]*?)\"", "=\"$1 $2\"");
-        text = text.replaceAll("(?s)='([^']*?)>([^']*?)'", "='$1 $2'");
-        //把剩下的所有 HTML 標籤（例如 <div>、<p>、<a href="...">、</span>）替換成一個空白，只留標籤之間的文字。
-        text = text.replaceAll("<[^>]+>", " ");
+
+        StringBuilder text = new StringBuilder(html.length());
+        int position = 0;
+        while (position < html.length()) {
+            if (html.startsWith("<!--", position)) {
+                int commentEnd = html.indexOf("-->", position + 4);
+                position = commentEnd < 0 ? html.length() : commentEnd + 3;
+                text.append(' ');
+                continue;
+            }
+
+            if (html.charAt(position) != '<') {
+                text.append(html.charAt(position++));
+                continue;
+            }
+
+            int tagEnd = findTagEnd(html, position + 1);
+            if (tagEnd < 0) {
+                text.append(html.charAt(position++));
+                continue;
+            }
+
+            boolean isClosingTag = position + 1 < tagEnd && html.charAt(position + 1) == '/';
+            String tagName = readTagName(html, position + 1, tagEnd);
+            if (!isClosingTag && ("script".equalsIgnoreCase(tagName) || "style".equalsIgnoreCase(tagName))) {
+                int closingTag = indexOfIgnoreCase(html, "</" + tagName, tagEnd + 1);
+                if (closingTag < 0) {
+                    position = html.length();
+                } else {
+                    int closingTagEnd = findTagEnd(html, closingTag + 2);
+                    position = closingTagEnd < 0 ? html.length() : closingTagEnd + 1;
+                }
+            } else {
+                position = tagEnd + 1;
+            }
+            text.append(' ');
+        }
+
         //把HTML實體字元像 &amp;、&lt;、&gt;、&quot;、&#39;、&nbsp處理並還原
-        text = text.replace("&lt;", "<")
+        String decoded = text.toString().replace("&lt;", "<")
                 .replace("&#60;", "<")
                 .replace("&gt;", ">")
                 .replace("&#62;", ">")
@@ -112,9 +141,67 @@ public class HTMLHandler {
                 .replace("&amp;", "&")
                 .replace("&#38;", "&");
         //處理文字不一致問題
-        text = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        //\\s+：把連續的空白、換行、Tab（\r、\n、\t、多個空格）全部壓縮成單一一個空白 " "
-        return text.replaceAll("\\s+", " ").trim();
+        return collapseWhitespace(Normalizer.normalize(decoded, Normalizer.Form.NFKC));
+    }
+
+    private int findTagEnd(String html, int start) {
+        char quote = 0;
+        for (int i = start; i < html.length(); i++) {
+            char current = html.charAt(i);
+            if (quote != 0) {
+                if (current == quote) {
+                    quote = 0;
+                }
+            } else if (current == '"' || current == '\'') {
+                quote = current;
+            } else if (current == '>') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String readTagName(String html, int start, int end) {
+        int position = start;
+        while (position < end && Character.isWhitespace(html.charAt(position))) {
+            position++;
+        }
+        if (position < end && html.charAt(position) == '/') {
+            position++;
+        }
+        int nameStart = position;
+        while (position < end && (Character.isLetterOrDigit(html.charAt(position))
+                || html.charAt(position) == '-')) {
+            position++;
+        }
+        return html.substring(nameStart, position);
+    }
+
+    private int indexOfIgnoreCase(String text, String target, int start) {
+        for (int i = start; i <= text.length() - target.length(); i++) {
+            if (text.regionMatches(true, i, target, 0, target.length())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String collapseWhitespace(String text) {
+        StringBuilder collapsed = new StringBuilder(text.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < text.length(); i++) {
+            char current = text.charAt(i);
+            if (Character.isWhitespace(current)) {
+                pendingSpace = collapsed.length() > 0;
+            } else {
+                if (pendingSpace) {
+                    collapsed.append(' ');
+                    pendingSpace = false;
+                }
+                collapsed.append(current);
+            }
+        }
+        return collapsed.toString();
     }
 
     /**
@@ -122,64 +209,79 @@ public class HTMLHandler {
      */
     public List<String> getSubLink(String baseUrl, String html) {
         List<String> priorityLinks = new ArrayList<>();
-        List<String> normalLinks = new ArrayList<>();
         if (html == null || html.isEmpty()) return priorityLinks;
 
         Set<String> duplicate = new HashSet<>(); //防止網頁重複出現
-        Pattern pattern = Pattern.compile("href=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE); //抓 a href
-        Matcher matcher = pattern.matcher(html);
-
-        //子網頁數量控制
         int maxTotal = 4;
-        
-        while (matcher.find()) {
-            String link = matcher.group(1).replace("&amp;", "&").trim();
-            if (link.isEmpty() || link.startsWith("#") || link.startsWith("javascript:") || link.startsWith("mailto:") || link.toLowerCase().startsWith("tel:")) {
+        int searchFrom = 0;
+        int attributeLength = "href=".length();
+
+        while (searchFrom < html.length()) {
+            int attributeStart = indexOfIgnoreCase(html, "href=", searchFrom);
+            if (attributeStart < 0) {
+                break;
+            }
+            int valueStart = attributeStart + attributeLength;
+            if (valueStart >= html.length()
+                    || (html.charAt(valueStart) != '"' && html.charAt(valueStart) != '\'')) {
+                searchFrom = valueStart;
                 continue;
             }
-        //相對路徑補回完整網址
-        if (!link.startsWith("http://") && !link.startsWith("https://")) {
-            if (baseUrl == null || baseUrl.isEmpty()) continue;
-            try {
-                link = java.net.URI.create(baseUrl).resolve(link).toString();
-            } catch (IllegalArgumentException e) {
+            char quote = html.charAt(valueStart);
+            int valueEnd = html.indexOf(quote, valueStart + 1);
+            if (valueEnd < 0) {
+                break;
+            }
+            searchFrom = valueEnd + 1;
+            String link = html.substring(valueStart + 1, valueEnd).replace("&amp;", "&").trim();
+            if (link.isEmpty() || link.startsWith("#") || link.startsWith("javascript:")
+                    || link.startsWith("mailto:") || link.toLowerCase().startsWith("tel:")) {
                 continue;
             }
+
+            if (!link.startsWith("http://") && !link.startsWith("https://")) {
+                if (baseUrl == null || baseUrl.isEmpty()) continue;
+                try {
+                    link = java.net.URI.create(baseUrl).resolve(link).toString();
+                } catch (IllegalArgumentException e) {
+                    continue;
+                }
+            }
+
+            String lower = link.toLowerCase();
+            if (hasExcludedFileExtension(lower)
+                    || lower.contains("/login") || lower.contains("/sign_in") || lower.contains("/register")
+                    || lower.contains("/cart") || lower.contains("/order") || lower.contains("/wishlist")
+                    || lower.contains("/account") || lower.contains("/my_account")
+                    || lower.contains("/myaccount") || lower.contains("/member")
+                    || lower.contains("/qa") || lower.contains("/faq") || lower.contains("/question")
+                    || lower.contains("/about") || lower.contains("/recruit") || lower.contains("/payment")
+                    || lower.contains("/delivery") || lower.contains("/checkout") || lower.contains("/app/")
+                    || lower.endsWith("/app") || lower.contains("/contact") || lower.contains("/shop")
+                    || lower.contains("/privacy") || lower.contains("/prvcy") || lower.contains("/terms")
+                    || lower.contains("/news") || lower.contains("/policy")) {
+                continue;
+            }
+            if (duplicate.add(link) && isProductLikeLink(lower)) {
+                priorityLinks.add(link);
+            }
         }
-        //過濾無關連結
-        String lower = link.toLowerCase();
-        if (lower.matches(".*\\.(css|js|jpg|jpeg|png|gif|webp|svg|ico|woff2?|ttf|pdf|zip)(\\?.*)?$")
-            || lower.contains("/login") || lower.contains("/sign_in") || lower.contains("/register")
-            || lower.contains("/cart") || lower.contains("/order") || lower.contains("/wishlist")
-            || lower.contains("/account") || lower.contains("/my_account")  || lower.contains("/myaccount") || lower.contains("/member") 
-            || lower.contains("/qa") || lower.contains("/faq") || lower.contains("/question")|| lower.contains("/about")            
-            || lower.contains("/recruit") || lower.contains("/payment") || lower.contains("/delivery") || lower.contains("/checkout")
-            || lower.contains("/app/") || lower.endsWith("/app") || lower.contains("/contact") || lower.contains("/shop")
-            || lower.contains("/privacy") || lower.contains("/prvcy") || lower.contains("/terms") || lower.contains("/news") || lower.contains("/policy")) {
-            continue;
+        return priorityLinks.size() > maxTotal
+                ? new ArrayList<>(priorityLinks.subList(0, maxTotal))
+                : priorityLinks;
+    }
+
+    private boolean hasExcludedFileExtension(String url) {
+        int queryStart = url.indexOf('?');
+        String path = queryStart >= 0 ? url.substring(0, queryStart) : url;
+        for (String extension : List.of(
+                ".css", ".js", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
+                ".ico", ".woff", ".woff2", ".ttf", ".pdf", ".zip")) {
+            if (path.endsWith(extension)) {
+                return true;
+            }
         }
-        //避免重複連結
-        if (!duplicate.add(link)) {
-            continue;
-        }
-        //優先抓取商品頁面連結
-        if (isProductLikeLink(lower)) {
-            priorityLinks.add(link);
-        } else {
-            normalLinks.add(link);
-        }
-        }
-        //合併優先連結與一般連結，並限制總數量
-        List<String> result = new ArrayList<>();
-        for (String link : priorityLinks) {
-            if (result.size() >= maxTotal) return result;
-            result.add(link);
-        }
-        for (String link : normalLinks) {
-            if (result.size() >= maxTotal) return result;
-            result.add(link);
-        }
-        return result;
+        return false;
     }
 
     //優先抓取商品頁面連結
@@ -199,20 +301,113 @@ public class HTMLHandler {
     }
 
     /**
-     * TODO (組員 D): 分析網頁熱門標籤或相關搜尋，挖掘延伸服飾搭配字詞
+     * 從排名結果的標題和文字統計延伸服飾關鍵字，排除使用者已輸入的詞。
      */
     private static final List<String> FASHION_CANDIDATE_KEYWORDS = List.of(
             "古著", "多口袋", "軍裝", "工裝褲", "寬褲", "直筒褲", "cargo",
             "街頭", "日系", "美式復古", "oversize", "丹寧", "牛仔", "機能",
-            "外套", "襯衫", "衛衣", "帽T", "短版", "大地色", "百搭"
+            "外套", "襯衫", "衛衣", "帽T", "短版", "大地色", "百搭",
+            "百褶", "A字", "日系穿搭", "針織"
     );
     public List<String> relativeKeywords(String keyword) {
-        List<String> related = new ArrayList<>();
-        // 組員 D 可依目標網站標籤區塊實作延伸詞抓取
-        if (keyword == null || keyword.isBlank()) {
-            return related;
+        return relativeKeywords(keyword, List.of());
+    }
+
+    public List<String> relativeKeywords(String keyword, List<String> documents) {
+        if (keyword == null || keyword.isBlank() || documents == null || documents.isEmpty()) {
+            return new ArrayList<>();
         }
-        return related;
+
+        Set<String> excluded = new HashSet<>();
+        String normalizedInput = Normalizer.normalize(keyword, Normalizer.Form.NFKC)
+                .toLowerCase(java.util.Locale.ROOT);
+        for (Keyword term : tokenizeTerms(keyword)) {
+            excluded.add(term.getName().toLowerCase(java.util.Locale.ROOT));
+        }
+        Set<String> stopWords = Set.of(
+                "服飾", "服裝", "穿搭", "商品", "產品", "新品", "女裝", "男裝", "中性款",
+                "品牌", "官網", "推薦", "精選", "衣服", "以及", "這款", "此款", "適合", "可以"
+        );
+        Set<String> allCandidates = new LinkedHashSet<>();
+        for (String candidate : Keyword.getRegisteredTerms()) {
+            if (!"通路".equals(new Keyword(candidate).getType())) {
+                allCandidates.add(candidate);
+            }
+        }
+        allCandidates.addAll(FASHION_CANDIDATE_KEYWORDS);
+        Map<String, Double> candidateScores = new LinkedHashMap<>();
+        for (String document : documents) {
+            if (document == null || document.isBlank()) {
+                continue;
+            }
+            String normalized = Normalizer.normalize(document, Normalizer.Form.NFKC)
+                    .toLowerCase(java.util.Locale.ROOT);
+            Set<String> seenInDocument = new LinkedHashSet<>();
+            for (String candidate : allCandidates) {
+                String normalizedCandidate = candidate.toLowerCase(java.util.Locale.ROOT);
+                if (normalizedCandidate.length() < 2 || excluded.contains(normalizedCandidate)
+                        || normalizedInput.contains(normalizedCandidate)
+                        || stopWords.contains(normalizedCandidate)) {
+                    continue;
+                }
+                int lcs = lcsLength(normalizedCandidate, normalized);
+                if (lcs == normalizedCandidate.length()) {
+                    int occurrences = countOccurrences(normalized, normalizedCandidate);
+                    double documentScore = lcs * (1.0 + occurrences);
+                    candidateScores.put(candidate,
+                            candidateScores.getOrDefault(candidate, 0.0) + documentScore);
+                    seenInDocument.add(candidate);
+                }
+            }
+            for (String candidate : seenInDocument) {
+                candidateScores.put(candidate, candidateScores.get(candidate) + 1.0);
+            }
+        }
+
+        List<String> ranked = new ArrayList<>(candidateScores.keySet());
+        ranked.sort((left, right) -> {
+            int frequencyOrder = Double.compare(candidateScores.get(right), candidateScores.get(left));
+            return frequencyOrder != 0 ? frequencyOrder : left.compareToIgnoreCase(right);
+        });
+        return ranked.size() > 5 ? new ArrayList<>(ranked.subList(0, 5)) : ranked;
+    }
+
+    public int lcsLength(String first, String second) {
+        if (first == null || second == null || first.isEmpty() || second.isEmpty()) {
+            return 0;
+        }
+        String text = second.length() > 800 ? second.substring(0, 800) : second;
+        int[][] dp = new int[first.length() + 1][text.length() + 1];
+        for (int i = 1; i <= first.length(); i++) {
+            for (int j = 1; j <= text.length(); j++) {
+                if (first.charAt(i - 1) == text.charAt(j - 1)) {
+                    dp[i][j] = dp[i - 1][j - 1] + 1;
+                } else {
+                    dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+                }
+            }
+        }
+        return dp[first.length()][text.length()];
+    }
+
+    private int countOccurrences(String text, String candidate) {
+        int count = 0;
+        int fromIndex = 0;
+        while ((fromIndex = text.indexOf(candidate, fromIndex)) >= 0) {
+            count++;
+            fromIndex += candidate.length();
+        }
+        return count;
+    }
+
+    private List<Keyword> tokenizeTerms(String input) {
+        List<Keyword> terms = new ArrayList<>();
+        for (String term : input.trim().split("\\s+")) {
+            if (!term.isBlank()) {
+                terms.add(new Keyword(term));
+            }
+        }
+        return terms;
     }
 
     /**

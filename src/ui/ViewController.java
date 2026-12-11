@@ -1,8 +1,7 @@
 package ui;
 
 import controller.ClothingFacade;
-import tree.ClothingItem;
-import java.util.List;
+import controller.SearchResponse;
 
 /**
  * 組員 E 負責
@@ -20,7 +19,7 @@ public class ViewController {
         return instance;
     }
 
-    public List<ClothingItem> handleSearchRequest(String keywords) {
-        return ClothingFacade.getInstance().distribute(keywords);
+    public SearchResponse handleSearchRequest(String keywords) {
+        return ClothingFacade.getInstance().search(keywords);
     }
 }

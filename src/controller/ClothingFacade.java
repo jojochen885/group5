@@ -40,4 +40,12 @@ public class ClothingFacade {
         AbstractCommand command = new SearchKeywordCommand(manager, keywordList, topK);
         return command.execute();
     }
+
+    public SearchResponse search(String rawKeywords) {
+        return search(rawKeywords, 10);
+    }
+
+    public SearchResponse search(String rawKeywords, int topK) {
+        return manager.searchFromWeb(rawKeywords, topK);
+    }
 }

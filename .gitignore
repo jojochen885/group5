@@ -6,3 +6,4 @@ bin/
 .vscode/
 
 tavily.properties
+cache/
