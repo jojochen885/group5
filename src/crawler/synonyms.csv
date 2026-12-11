@@ -1,0 +1,184 @@
+# 翻譯詞條欄位：類型,標準詞,同義詞1,同義詞2,...
+# 包含類型：性別 / 種類(上身、下身、套裝、外套、配件) / 風格 / 顏色 / 材質 / 尺寸 / 品牌
+
+# 比對規則：
+#   1. 先比對長詞，命中後那段文字不再拆開比對（例：「男女同款」命中後，不再算「男」和「女」）。
+#   2. 純英數詞要整個詞比對，例如 men 不可命中 women、comment。
+#   3. 同義詞一律換成標準詞，同一個標準詞在一頁中只計一次。
+#   4. 兩個字母以內的英數詞（S、M、L、XL、OL、GU）區分大小寫。
+
+
+# --- 性別客群 ---
+性別,女裝,women,womens,woman,ladies,lady,female,girl,女生,女子,女款,女装
+性別,男裝,men,mens,man,male,boy,gentleman,gentlemen,男生,男子,男款,男装
+性別,中性,unisex,genderless,男女同款,男女皆宜,中性款
+性別,童裝,kids,children,child,baby,toddler,infant,兒童,小孩,嬰兒,幼童,兒童款,童装
+性別,男童裝,boys,男童,男孩,小男孩
+性別,女童裝,girls,女童,女孩,小女孩
+
+# --- 上身 ---
+種類,上身,tops,top,上衣,上半身,上裝
+種類,襯衫,shirt,shirts,blouse,襯衣,翻領衫,衬衫
+種類,T恤,t-shirt,tshirt,tee,tees,白T,素T
+種類,針織衫,sweater,knitwear,pullover,毛衣,针织衫
+種類,衛衣,sweatshirt,大學T,卫衣
+種類,連帽衫,hoodie,hooded sweatshirt,hooded top,帽T,連帽上衣,连帽衫
+種類,背心,vest,tank,camisole,無袖,小可愛
+種類,內衣,underwear,lingerie,內褲,內衣褲,內著
+種類,緊身衣,bodycon,貼身衣物,緊身款
+種類,短袖,short sleeve,短袖上衣,短袖T恤
+種類,長袖,long sleeve,長袖上衣,長袖T恤
+種類,Polo衫,polo shirt,polo,短袖polo,長袖polo
+
+# --- 下身 ---
+種類,下身,bottoms,bottom,下半身,下裝
+種類,牛仔褲,jeans,牛仔裤,單寧褲,丹寧褲
+種類,寬褲,wide-leg pants,palazzo,闊腿褲,落地褲
+種類,西裝褲,slacks,dress pants,正裝褲
+種類,緊身褲,skinny pants,skinny jeans,緊身牛仔褲,貼身褲
+種類,瑜珈褲,yoga pants,leggings,緊身運動褲
+種類,運動褲,sweatpants,joggers,track pants
+種類,休閒褲,casual pants,casual trousers,lounge pants,居家褲
+種類,棉褲,joggers,sweatpants
+種類,褲裙,skort,skirted shorts,裙褲,裙式短褲
+種類,褲子,pants,trousers,褲裝,裤子
+種類,長褲,long pants,長褲子,长裤
+種類,短褲,shorts,熱褲,五分褲,短裤
+種類,直筒褲,straight pants,straight leg pants
+種類,彎刀褲,carrot pants,tapered pants
+種類,長裙,maxi skirt,long skirt,midi skirt
+種類,短裙,mini skirt,short skirt
+種類,裙子,skirt,裙裝,百褶裙,A字裙,半身裙,過膝裙
+種類,洋裝,dress,dresses,連身裙,連衣裙,连衣裙,洋装
+
+# --- 套裝 ---
+種類,套裝,sets,連身衣,一體式
+種類,商務正裝,business suit,formal suit,西裝套裝,西裝組合,西裝
+
+# --- 外套 ---
+種類,外套,jacket,coat,outerwear
+種類,風衣,trench coat,windbreaker,防風外套
+種類,大衣,overcoat
+種類,西裝外套,blazer,suit jacket,西外
+種類,開衫,cardigan,針織外套,罩衫
+種類,羽絨外套,puffer,down jacket,羽絨外套,棉服,羽絨服
+
+# --- 配件 ---
+種類,配件,accessories,accessory
+種類,包包,bag,handbag,tote,backpack,shoulder bag,托特包,側背包,後背包
+種類,帽子,hat,cap,beanie,bucket hat,鴨舌帽,毛帽,漁夫帽
+種類,鞋子,shoes,sneakers,boots,loafers,heels,球鞋,運動鞋,靴子,樂福鞋,跑鞋,高跟鞋
+種類,皮帶,belt,腰帶
+種類,圍巾,scarf,披肩
+種類,領帶,necktie,tie
+種類,項鍊,necklace
+種類,耳環,earrings,ear cuff,耳骨夾,耳釘,耳針,耳墜
+種類,手環,bracelets,手鍊
+
+# --- 階層（父類別包含子類別） ---
+階層,上身,襯衫,T恤,針織衫,衛衣,連帽衫,背心,短袖,長袖,Polo衫
+階層,下身,褲子,裙子
+階層,褲子,牛仔褲,寬褲,西裝褲,緊身褲,瑜珈褲,運動褲,休閒褲,棉褲,褲裙,長褲,短褲,直筒褲,彎刀褲
+階層,裙子,長裙,短裙,褲裙
+階層,外套,風衣,大衣,西裝外套,開衫,羽絨服
+階層,套裝,商務正裝
+階層,配件,包包,帽子,鞋子,皮帶,圍巾,領帶,項鍊,耳環,手環
+
+# --- 風格 ---
+風格,夏季,summer,hot season,夏天,炎熱季節
+風格,冬季,winter,cold season,冬天,寒冷季節
+風格,秋季,autumn,fall,cool season,秋天,涼爽季節
+風格,春季,spring,warm season,春天,溫暖季節
+風格,休閒,casual,relaxed,everyday,日常,隨性,休闲
+風格,日系,japanese,amekaji,日系風,簡約日系,日本
+風格,韓系,korean,韓風,韓系小姐姐,韓國歐爸,韓星,韓國,韩系
+風格,歐美風,western,european,american,歐美,美式,歐式
+風格,法國風,french,parisian,法式,法國風,小清新,法式優雅風
+風格,英倫風,british,london,英式,英國風
+風格,通勤,commute,office,business casual,上班,正式,OL
+風格,復古,vintage,retro,復古風,古風,古著,古裝,复古,古典
+風格,運動,sporty,athletic,athleisure,運動風,运动
+風格,商務,business,formal,professional,商務風,正式場合
+風格,工裝,workwear,utility,cargo,工裝風,工裝風格,多口袋機能設計
+風格,街頭,streetwear,urban,街頭風,街頭潮流,街頭時尚,街头风
+風格,學生,student,school,校園風,學生風
+風格,文青,hipster,indie,文藝,文青風
+風格,哥德,gothic,emo,黑暗風,哥德風,哥德式
+風格,甜美,sweet,lovely,cute,可愛,甜美風
+風格,簡約,minimalist,minimal,簡約,極簡風,極簡,極簡主義,极简风
+風格,戶外機能,outdoor,performance,technical,戶外風,機能風,戶外機能風
+風格,酷炫,edgy,rock,rebellious,個性,酷炫風,搖滾風
+風格,修身,slim fit,tailored,貼身,修身款
+風格,約會,dating,date,約會風
+
+# --- 顏色 ---
+顏色,白色,white,ivory,off-white,cream,米白,象牙白
+顏色,黑色,black,charcoal,純黑
+顏色,藍色,blue,navy,denim blue,sky blue,深藍,藏青,蓝色
+顏色,綠色,green,olive,forest green,草綠,墨綠,軍綠,橄欖綠,翠綠,祖母綠,薄荷綠,青綠,绿色
+顏色,粉色,pink,rose,blush,淺粉,櫻花粉,玫瑰粉,珊瑚粉
+顏色,紅色,red,crimson,scarlet,酒紅,暗紅,磚紅,红色
+顏色,橘色,orange,橘紅,橘黃,橘色系
+顏色,紫色,purple,lilac,violet,lavender,淺紫,薰衣草紫,淡紫,深紫,星河紫
+顏色,黃色,yellow,lemon,金黃,亮黃,鵝黃,芥末黃,檸檬黃,黄色
+顏色,卡其色,khaki,卡其
+顏色,駝色,camel,tan
+顏色,米色,beige,燕麥色,奶茶色,杏色
+顏色,灰色,gray,grey,ash,淺灰,深灰
+顏色,莫蘭迪色,morandi,muted colors,莫蘭迪色系,莫蘭迪色調,莫蘭迪
+顏色,暖色系,warm colors,暖色調,暖色
+顏色,冷色系,cool colors,cool tones,冷色調,冷色
+顏色,大地色系,earth tones,earthy colors,大地色調,大地色
+
+# --- 材質 ---
+材質,皮革,leather,genuine leather,真皮,皮質
+材質,羊毛,wool,merino,美利奴
+材質,棉質,cotton,棉布
+材質,雪紡,chiffon,雪紡布
+材質,紡紗,spinning,yarn,紡紗布
+材質,鋪棉,padded,quilted
+材質,棉麻,cotton-linen,linen-cotton,棉麻混紡,棉麻布
+材質,亞麻,linen,flax,亞麻布
+材質,蠶絲,silk,真絲,絲綢
+材質,羽絨,down
+材質,法蘭絨,flannel,法蘭絨布料,法蘭絨材質
+材質,牛仔布,denim,denim fabric,牛仔布料,牛仔材質,單寧,丹寧,單寧布料,單寧材質
+材質,聚酯纖維,polyester,polyester fiber,聚脂纖維
+材質,尼龍,nylon,尼龍纖維
+材質,彈性纖維,spandex,elastane,彈性材質
+材質,壓克力纖維,acrylic,acrylic fiber,壓克力材質
+材質,防風,windproof,防風材質
+材質,防水,waterproof,防水材質,防潑水,防潑水材質
+材質,針織,knit,knitted,針織材質,针织
+材質,機能,functional,功能性,機能性
+材質,排汗,moisture-wicking,sweat-wicking,排汗材質
+
+# --- 尺寸 ---
+尺寸,S,small
+尺寸,M,medium
+尺寸,L,large
+尺寸,XL,x-large,extra large
+尺寸,XXL,2xl,2x-large,3xl,double extra large,plus size,大尺碼
+尺寸,Oversized
+尺寸,FREE,free size,均碼,單一尺寸
+
+# --- 品牌（只列專案用到的站: 只有UNIQLO、GU、AIR SPACE這三個要寫在權重表） ---
+品牌,UNIQLO,優衣庫
+品牌,GU
+品牌,AIR SPACE,airspace
+品牌,lativ
+品牌,SO NICE,so-nice,sonice
+品牌,ZARA
+品牌,Tommy Hilfiger,tommy
+品牌,lululemon
+
+# --- 銷售通路/平台 ---
+通路,品牌官網,官網,官方網站,official site,official store
+通路,選品店,concept store,select shop
+通路,Dcard穿搭板,dcard,Dcard穿搭
+
+# --- 服飾核心屬性 ---
+核心屬性,穿搭,outfit,ootd,styling,lookbook,搭配
+核心屬性,服飾,服裝,clothing,apparel,fashion,衣服
+核心屬性,新品,new arrival,new arrivals,新款,上新
+核心屬性,網購,online shopping,線上購物,購物網站

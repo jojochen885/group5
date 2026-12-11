@@ -28,7 +28,7 @@ model/（組員 A 吳佳玹）：Product.java、Keyword.java、MainFrame.java
 
 tree/（組員 B 蔡雅卉、組員 C 陳俞喬）：ClothingItem.java、ClothingTree.java
 
-crawler/（組員 D 林欣慧）：HTMLHandler.java、ScrapeRouter.java、TavilySearcher.java
+crawler/（組員 D 林欣慧）：HTMLHandler.java、ScrapeRouter.java、TavilySearcher.java、URLFrontier.java、synonyms.csv
 
 controller/（組員 E 孫千雅）：AbstractCommand.java、SearchKeywordCommand.java、ClothingFacade.java、ClothingManager.java
 

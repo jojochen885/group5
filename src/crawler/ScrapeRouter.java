@@ -35,9 +35,87 @@ public class ScrapeRouter {
     private final HTMLHandler htmlHandler;
     private final TavilySearcher tavilySearcher;
 
+    private final SoNiceCatalog soNice;
+
     public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher) {
         this.htmlHandler = htmlHandler;
         this.tavilySearcher = tavilySearcher;
+        this.soNice = new SoNiceCatalog(htmlHandler);
+    }
+
+    // ===== GU / Uniqlo 屬性頁：商品代碼 + 頁面名稱 =====
+    // 例：https://www.uniqlo.com/tw/hmall/test/u0000000055361/zh_TW/materialCare.html
+    // shippingAndReturns（運送與退貨）是政策文字，抓進來只會讓「運送」「退貨」混進關鍵字，所以不抓。
+    private static final String[] ATTRIBUTE_PAGES = {"features", "instruction", "materialCare"};
+    private static final int MAX_ATTRIBUTE_TEXT = 1500; // 每頁文字上限，避免版權、導覽雜訊過多
+
+    /**
+     * 依 GU / Uniqlo 商品網址（前端頁或 d.xxx.com 的 JSON API 網址皆可，需含 productCode）組出屬性頁網址。
+     * 不是 GU / Uniqlo 或找不到商品代碼時回傳空 List。
+     */
+    public static List<String> attributePageUrls(String url) {
+        List<String> urls = new java.util.ArrayList<>();
+        if (url == null) return urls;
+        String lower = url.toLowerCase(Locale.ROOT);
+        String host;
+        if (lower.contains("uniqlo.com")) {
+            host = "https://www.uniqlo.com";
+        } else if (lower.contains("gu-global.com")) {
+            host = "https://www.gu-global.com";
+        } else {
+            return urls;
+        }
+        Matcher m = PRODUCT_CODE_PATTERN.matcher(url);
+        if (!m.find()) return urls;
+        String code = m.group(1);
+        for (String page : ATTRIBUTE_PAGES) {
+            urls.add(host + "/tw/hmall/test/" + code + "/zh_TW/" + page + ".html");
+        }
+        return urls;
+    }
+
+    /** 抓 GU / Uniqlo 的屬性頁並合併成純文字（材質、特色、使用說明）。任何一頁失敗就略過那一頁。 */
+    private String fetchAttributeText(String productUrl) {
+        if (htmlHandler == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String pageUrl : attributePageUrls(productUrl)) {
+            String text = htmlHandler.getBody(htmlHandler.getHTML(pageUrl));
+            if (text == null || text.isBlank()) continue;
+            if (text.length() > MAX_ATTRIBUTE_TEXT) text = text.substring(0, MAX_ATTRIBUTE_TEXT);
+            sb.append(text).append(' ');
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * 展開入口頁（商品列表頁），回傳其中的商品連結與文字，供 URLFrontier.add 使用：
+     * So-nice 的列表是 JS 載入 → 打 GraphQL；其他網站 → 抓 HTML 的 &lt;a href&gt;。
+     * GU / Uniqlo 的列表同樣是 JS 載入且沒有可用介面，這裡會回傳空 List（由呼叫端改用 Tavily 找商品頁）。
+     */
+    public List<HTMLHandler.LinkExtractor.LinkInfo> expandHub(String hubUrl, int maxItems) {
+        List<HTMLHandler.LinkExtractor.LinkInfo> out = new java.util.ArrayList<>();
+        if (hubUrl == null || htmlHandler == null) return out;
+
+        if (SoNiceCatalog.isSoNiceUrl(hubUrl)) {
+            int categoryId = SoNiceCatalog.categoryIdOf(hubUrl);
+            if (categoryId > 0) {
+                for (SoNiceCatalog.Item it : soNice.fetchCategory(categoryId, maxItems)) {
+                    out.add(new HTMLHandler.LinkExtractor.LinkInfo(it.url, it.title));
+                }
+            }
+            return out;
+        }
+        String lower = hubUrl.toLowerCase(Locale.ROOT);
+        if (lower.contains("uniqlo.com") || lower.contains("gu-global.com")) {
+            return out;
+        }
+        return new HTMLHandler.LinkExtractor().extractLinksInfo(hubUrl, htmlHandler.getHTML(hubUrl));
+    }
+
+    /** 列表階段已經知道圖片的商品（目前是 So-nice）回傳圖片網址，其他回傳 null。 */
+    public String knownImageUrl(String url) {
+        SoNiceCatalog.Item it = soNice.lookup(url);
+        return it == null ? null : it.imageUrl;
     }
 
     /**
@@ -52,11 +130,18 @@ public class ScrapeRouter {
                 ? fallbackQuery
                 : targetUrl;
 
-        // 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API
+        // 0. So-nice 商品：列表階段（expandHub）已經拿到標題，商品頁本身是 JS 載入、抓不到，直接用列表資料
+        SoNiceCatalog.Item soNiceItem = soNice.lookup(targetUrl);
+        if (soNiceItem != null) {
+            return soNiceItem.title;
+        }
+
+        // 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API，再補抓屬性頁（材質、特色、說明）
         if (isProductUrl(targetUrl)) {
             String apiText = fetchAndParseProductApi(targetUrl);
             if (!apiText.isBlank()) {
-                return apiText;
+                String attrText = fetchAttributeText(targetUrl);
+                return attrText.isBlank() ? apiText : apiText + " " + attrText;
             }
             return searchWithTavily(effectiveQuery);
         }
