@@ -1,0 +1,6 @@
+tavily.api.key=請填入你自己的Tavily_API_Key
+tavily.api.url=https://api.tavily.com/search
+tavily.search.depth=basic
+tavily.search.max-results=5
+tavily.timeout.connect-ms=5000
+tavily.timeout.read-ms=10000
