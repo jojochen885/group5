@@ -52,31 +52,57 @@ public class ClothingItem {
      * - 若為表外詞（type == null）：在 product.getSearchText() 中用 indexOf 計算出現次數
      * 3. 呼叫 copy.setCount(count) 並加入 this.keywords
      */
+    
+
     public void matchKeywords(List<Keyword> inputKeywords) {
         this.keywords.clear();
-        if (inputKeywords == null)
-            return;
-        String title = (this.name != null) ? this.name : "";
-        String body = (this.content != null) ? this.content : "";
-        String fullText = (title + " " + body).toLowerCase();
 
+        if (inputKeywords == null) {
+            return;
+        }
+        Product product = this.product;
         for (Keyword kw : inputKeywords) {
-            if (kw == null || kw.getName() == null || kw.getName().isEmpty()) {
+            if (kw == null || kw.getName() == null
+                    || kw.getName().trim().isEmpty()) {
                 continue;
             }
             Keyword copy = new Keyword(kw.getName(), kw.getWeight());
-            String target = kw.getName().toLowerCase();
             double count = 0;
-            int idx = 0;
-            while ((idx = fullText.indexOf(target, idx)) != -1) {
-                count++;
-                idx += target.length();
-            }
+            String type = kw.getType();
+            if (product != null && type != null) {
+                List<String> attributes = product.getAttribute(type);
+                for (String attribute : attributes) {
+                    if (attribute != null
+                            && attribute.equalsIgnoreCase(kw.getName())) {
+                        count = 1;
+                        break;
+                    }
+                }
+            } else {
+                String fullText = "";
 
+                if (product != null) {
+                    fullText = product.getSearchText();
+                } else {                
+                    String title = (this.name != null) ? this.name : "";
+                    String body = (this.content != null) ? this.content : "";
+                    fullText = title + " " + body;
+                }
+
+                fullText = fullText.toLowerCase();
+                String target = kw.getName().toLowerCase();
+                int index = 0;
+                while ((index = fullText.indexOf(target, index)) != -1) {
+                    count++;
+                    index += target.length();
+                }
+            }
             copy.setCount(count);
             this.keywords.add(copy);
         }
     }
+
+
 
     /**
      * TODO (組員 B): 計算節點總分
