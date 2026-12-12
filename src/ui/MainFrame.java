@@ -359,23 +359,32 @@ public class MainFrame extends JFrame {
                 : java.util.Collections.emptyList();
         updateRelatedKeywords(relatedKeywords);
         String cacheText = response != null && response.isFromCache() ? "（使用本機快取）" : "";
+        boolean serviceError = response != null
+                && response.getStatus() == SearchResponse.Status.SERVICE_ERROR;
         cardsGridPanel.removeAll();
 
         if (results == null || results.isEmpty()) {
-            statusLabel.setText("搜尋完成：共找到 0 筆符合條件的服飾單品"
-                    + cacheText);
+            if (serviceError) {
+                statusLabel.setText("搜尋服務暫時無法使用："
+                        + response.getMessage() + cacheText);
+            } else {
+                statusLabel.setText("搜尋完成：共找到 0 筆符合條件的服飾單品" + cacheText);
+            }
             cardsGridPanel.setLayout(new BorderLayout());
 
             RoundedPanel emptyCard = new RoundedPanel(20, BG_CARD, BORDER_SOFT);
             emptyCard.setLayout(new BoxLayout(emptyCard, BoxLayout.Y_AXIS));
             emptyCard.setBorder(new EmptyBorder(36, 32, 36, 32));
 
-            JLabel msg = new JLabel("目前沒有完全符合的單品");
+            JLabel msg = new JLabel(serviceError ? "搜尋服務暫時無法使用" : "目前沒有完全符合的單品");
             msg.setFont(getCustomFont(Font.BOLD, 16));
             msg.setForeground(TEXT_PRIMARY);
             msg.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-            JLabel sub = new JLabel("建議減少左側勾選條件，或改用「長裙」、「白色」等核心詞彙重新搜尋。");
+            String suggestion = serviceError
+                    ? "請稍後再試，或檢查網路連線與 Tavily API 設定。"
+                    : "建議減少左側勾選條件，或改用「長裙」、「白色」等核心詞彙重新搜尋。";
+            JLabel sub = new JLabel(suggestion);
             sub.setFont(getCustomFont(Font.PLAIN, 13));
             sub.setForeground(TEXT_SECONDARY);
             sub.setBorder(new EmptyBorder(8, 0, 0, 0));
@@ -392,8 +401,15 @@ public class MainFrame extends JFrame {
 
         // 切換為單欄卡片網格排版
         cardsGridPanel.setLayout(new GridLayout(0, 1, 0, 16));
-        statusLabel.setText(String.format("已為你精選出前 %d 名最適配單品（依關鍵字加權總分由高到低排序）%s",
-                results.size(), cacheText));
+        if (serviceError) {
+            statusLabel.setText(String.format(
+                    "線上搜尋服務失敗，以下為本機備援結果（%d 筆）：%s%s",
+                    results.size(), response.getMessage(), cacheText));
+        } else {
+            statusLabel.setText(String.format(
+                    "已為你精選出前 %d 名最適配單品（依關鍵字加權總分由高到低排序）%s",
+                    results.size(), cacheText));
+        }
 
         double maxScore = results.get(0).getSum() > 0 ? results.get(0).getSum() : 1.0;
 

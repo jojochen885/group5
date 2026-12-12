@@ -1,0 +1,93 @@
+type,weight,canonical,aliases
+核心屬性,10,服飾,衣服|服饰|clothing
+核心屬性,10,穿搭,搭配|穿衣搭配|outfit|fashion
+核心屬性,10,服裝,服装|衣著
+核心屬性,10,新品,new arrival|new arrivals
+核心屬性,10,網購,网购|online shopping
+核心屬性,10,OOTD,
+通路,8,品牌官網,品牌官网|官方網站|official website
+通路,8,Dcard穿搭板,
+通路,8,Dappei,
+通路,8,StyleHint,
+通路,8,選品店,选品店|select shop
+品牌,6,AIR SPACE,AIRSPACE
+品牌,6,GU,
+品牌,6,UNIQLO,優衣庫|优衣库
+品牌,6,ZARA,
+品牌,6,H&M,
+品牌,6,MUJI,
+品牌,6,無印良品,无印良品
+品牌,6,NET,
+品牌,6,PAZZO,
+品牌,6,MEIER.Q,
+品牌,6,50%,
+品牌,6,Lativ,
+品牌,6,OB嚴選,OB严选
+性別,5,女裝,女装|女性|women|woman|women's|womens|ladies|female
+性別,5,男裝,男装|男性|men|mens|male
+性別,5,中性款,中性|男女同款|unisex
+種類,4,上衣,top|tops|上身
+種類,4,下身,bottom|bottoms|褲裝|裤装
+種類,4,套裝,套装|連身裝|连身装
+種類,4,外套,outerwear
+種類,4,配件,配饰|accessory|accessories
+種類,4,寬褲,宽裤|wide-leg pants|wide leg pants
+種類,4,洋裝,洋装|dress|dresses
+種類,4,襯衫,衬衫|shirt|shirts|blouse|blouses
+種類,4,長裙,长裙|maxi skirt|long skirt|skirt|skirts
+種類,4,短裙,短裙|mini skirt
+種類,4,牛仔褲,牛仔裤|jeans|denim pants
+種類,4,休閒褲,休闲裤|casual pants
+種類,4,T恤,T-shirt|t-shirt|tee|tees
+種類,4,針織衫,针织衫|sweater|knitwear
+種類,4,連帽衫,连帽衫|hoodie|hoodies
+種類,4,大衣,coat|overcoat
+種類,4,夾克,夹克|jacket
+風格,3,韓系,韩系|korean style
+風格,3,日系,日本風|日系風|japanese style
+風格,3,工裝,工装|workwear
+風格,3,約會風,约会风|date outfit
+風格,3,簡約,简约|minimal
+風格,3,商務正裝,商务正装|business formal
+風格,3,韓系休閒,韩系休闲
+風格,3,街頭工裝,街头工装
+風格,3,復古,复古|vintage|retro
+風格,3,文青,literary style
+風格,3,甜美,sweet style
+風格,3,運動風,运动风|sporty
+風格,3,休閒,休闲|casual
+風格,3,通勤,commute|work outfit
+風格,3,知性,intellectual style
+風格,3,極簡,极简|minimalist
+風格,3,美式,美式風|美式风|american style
+風格,3,街頭,街头|streetwear
+顏色,2,黑色,黑|black
+顏色,2,白色,白|white
+顏色,2,米白,米白色|off-white|ivory
+顏色,2,駝色,驼色|camel
+顏色,2,卡其,khaki
+顏色,2,藍色,蓝色|blue
+顏色,2,深藍,深蓝|navy
+顏色,2,灰色,灰|gray|grey
+顏色,2,咖啡色,咖啡|棕色|brown
+顏色,2,杏色,杏|apricot
+材質,2,羊毛,wool
+材質,2,鋪棉,铺棉|padded
+材質,2,防風防潑水,防风防泼水|windproof|water-repellent
+材質,2,紡紗,纺纱|spun yarn
+材質,2,雪紡,雪纺|chiffon
+材質,2,棉質,棉质|cotton
+材質,2,丹寧,丹宁|denim
+材質,2,針織,针织|knit
+材質,2,羽絨,羽绒|down
+材質,2,皮革,leather
+材質,2,亞麻,亚麻|linen
+尺寸,1,XS,
+尺寸,1,S,
+尺寸,1,M,
+尺寸,1,L,
+尺寸,1,XL,
+尺寸,1,XXL,
+尺寸,1,Oversized,oversize
+尺寸,1,Free,free size|one size
+尺寸,1,均碼,均码|one-size

@@ -11,9 +11,8 @@ import java.net.URI;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,6 +23,8 @@ import java.util.Set;
  * 管理所有 ClothingTree (pool)、斷詞、串接 HTMLHandler 建樹與跨樹排名合併
  */
 public class ClothingManager {
+    private static final String PRODUCT_PARSER_VERSION = "2";
+
     private List<ClothingTree> pool;
     private HTMLHandler htmlHandler;
     private TavilySearcher tavilySearcher;
@@ -77,6 +78,7 @@ public class ClothingManager {
         }
 
         StringBuilder unmatched = new StringBuilder();
+        Set<String> seenRegisteredTerms = new HashSet<>();
         for (int position = 0; position < rawInput.length();) {
             if (Character.isWhitespace(rawInput.charAt(position))) {
                 addUnmatchedKeyword(result, unmatched);
@@ -87,7 +89,11 @@ public class ClothingManager {
             String matchedTerm = findLongestRegisteredTermAt(rawInput, position);
             if (matchedTerm != null) {
                 addUnmatchedKeyword(result, unmatched);
-                result.add(new Keyword(matchedTerm));
+                Keyword keyword = new Keyword(matchedTerm);
+                if (keyword.getType() == null
+                        || seenRegisteredTerms.add(keyword.getName().toLowerCase(Locale.ROOT))) {
+                    result.add(keyword);
+                }
                 position += matchedTerm.length();
             } else {
                 unmatched.append(rawInput.charAt(position));
@@ -180,7 +186,7 @@ public class ClothingManager {
 
     private ClothingTree createTree(String treeName) {
         ClothingTree tree = new ClothingTree(treeName);
-        String[] genders = {"女裝", "男裝", "中性款"};
+        String[] genders = {"女裝", "男裝", "中性款", "未知"};
         String[] categories = {"上衣", "下身", "套裝", "外套", "配件"};
         for (String gender : genders) {
             ClothingItem genderNode = new ClothingItem(gender, "", false);
@@ -188,6 +194,7 @@ public class ClothingManager {
             for (String category : categories) {
                 tree.append(genderNode, new ClothingItem(category, "", false));
             }
+            tree.append(genderNode, new ClothingItem("未分類", "", false));
         }
         return tree;
     }
@@ -198,8 +205,12 @@ public class ClothingManager {
             return new SearchResponse(Collections.emptyList(), Collections.emptyList(), false);
         }
 
+        crawler.QueryExpander.Expansion queryExpansion = crawler.QueryExpander.analyze(rawInput);
+        String expandedQuery = queryExpansion.getExpandedQuery();
         String cacheKey = rawInput.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT)
-                + "|" + topK;
+                + "|" + expandedQuery.toLowerCase(Locale.ROOT)
+                + "|query-" + crawler.QueryExpander.VERSION
+                + "|parser-" + PRODUCT_PARSER_VERSION + "|" + topK;
         SearchResponse cachedResponse = searchCache.get(cacheKey);
         if (cachedResponse != null) {
             SearchResponse cachedCopy = copyResponse(cachedResponse, true);
@@ -208,43 +219,49 @@ public class ClothingManager {
             }
         }
 
-        List<TavilySearcher.SearchResult> webResults = tavilySearcher.searchDetailed(rawInput);
         ClothingTree webTree = createTree("搜尋結果：" + rawInput.trim());
         lastSearchTree = webTree;
-        if (webResults == null) {
-            webResults = Collections.emptyList();
-        }
-        for (TavilySearcher.SearchResult webResult : webResults) {
-            if (webResult == null || !isHttpUrl(webResult.getUrl())) {
-                continue;
+        TavilySearcher.SearchException searchFailure = null;
+        try {
+            List<TavilySearcher.SearchResult> webResults = tavilySearcher.searchDetailed(rawInput);
+            if (webResults == null) {
+                webResults = Collections.emptyList();
             }
-            if (isProductDetailUrl(webResult.getUrl())) {
-                String content = scrapeRouter.fetchContent(webResult.getUrl(), rawInput);
-                addProduct(webTree, webResult.getUrl(), webResult.getTitle(), content, keywords);
-                continue;
-            }
-            String pageHtml = htmlHandler.getHTML(webResult.getUrl());
-            List<String> productUrls = htmlHandler.getSubLink(webResult.getUrl(), pageHtml);
-            if (productUrls == null) {
-                continue;
-            }
-            if (productUrls.isEmpty()) {
-                addProduct(webTree, webResult.getUrl(), webResult.getTitle(),
-                        webResult.getContent(), keywords);
-                continue;
-            }
-            ClothingItem parentPage = addParentPage(webTree, webResult.getUrl(),
-                    webResult.getTitle(), webResult.getContent(), keywords);
-            if (parentPage == null) {
-                continue;
-            }
-            for (String productUrl : productUrls) {
-                if (!isHttpUrl(productUrl)) {
+            for (TavilySearcher.SearchResult webResult : webResults) {
+                if (webResult == null || !isHttpUrl(webResult.getUrl())) {
                     continue;
                 }
-                String content = scrapeRouter.fetchContent(productUrl, rawInput);
-                addProduct(webTree, productUrl, "", content, keywords, parentPage);
+                if (isProductDetailUrl(webResult.getUrl())) {
+                    String content = scrapeRouter.fetchContent(webResult.getUrl(), rawInput);
+                    addProduct(webTree, webResult.getUrl(), webResult.getTitle(), content, keywords);
+                    continue;
+                }
+                String pageHtml = htmlHandler.getHTML(webResult.getUrl());
+                List<String> productUrls = htmlHandler.getSubLink(webResult.getUrl(), pageHtml);
+                if (productUrls == null) {
+                    continue;
+                }
+                if (productUrls.isEmpty()) {
+                    addProduct(webTree, webResult.getUrl(), webResult.getTitle(),
+                            webResult.getContent(), keywords);
+                    continue;
+                }
+                ClothingItem parentPage = addParentPage(webTree, webResult.getUrl(),
+                        webResult.getTitle(), webResult.getContent(), keywords);
+                if (parentPage == null) {
+                    continue;
+                }
+                for (String productUrl : productUrls) {
+                    if (!isHttpUrl(productUrl)) {
+                        continue;
+                    }
+                    String content = scrapeRouter.fetchContent(productUrl, rawInput);
+                    addProduct(webTree, productUrl, "", content, keywords, parentPage);
+                }
             }
+        } catch (TavilySearcher.SearchException e) {
+            searchFailure = e;
+            System.err.println("[ClothingManager] Online search failed: " + e.getMessage());
         }
 
         List<ClothingItem> ranked = rankTrees(keywords, topK, Collections.singletonList(webTree));
@@ -260,8 +277,12 @@ public class ClothingManager {
         }
 
         List<String> relatedKeywords = relatedKeywords(rawInput, ranked);
-        SearchResponse response = new SearchResponse(ranked, relatedKeywords, false);
-        if (!ranked.isEmpty()) {
+        SearchResponse.Status status = searchFailure != null
+                ? SearchResponse.Status.SERVICE_ERROR
+                : ranked.isEmpty() ? SearchResponse.Status.NO_RESULTS : SearchResponse.Status.SUCCESS;
+        String message = searchFailure != null ? searchFailure.getMessage() : "";
+        SearchResponse response = new SearchResponse(ranked, relatedKeywords, false, status, message);
+        if (!ranked.isEmpty() && searchFailure == null) {
             searchCache.put(cacheKey, copyResponse(response, false));
             while (searchCache.size() > 50) {
                 searchCache.remove(searchCache.keySet().iterator().next());
@@ -304,41 +325,84 @@ public class ClothingManager {
         if (tree == null || keywords == null || !isHttpUrl(url)) {
             return null;
         }
-        String safeTitle = title != null && !title.isBlank() ? title.trim() : titleFromContent(content);
-        if (safeTitle.isBlank()) {
-            safeTitle = url;
+        Product product = htmlHandler.parseToProductFromContent(url, title, content);
+        if (!isValidProductCandidate(url, title, content, product)) {
+            return null;
         }
-
-        String gender = findKeyword(keywords, "性別");
-        if (gender == null || "Unisex".equalsIgnoreCase(gender)) {
-            gender = "中性款";
-        }
-        String requestedKind = findKeyword(keywords, "種類");
-        String category = mapToCategory(requestedKind);
-        if (category == null) {
-            category = "上衣";
-        }
-
-        ClothingItem categoryContainer = findProductContainer(tree, keywords);
+        String safeTitle = product.getTitle();
+        ClothingItem categoryContainer = findProductContainer(tree, product);
         if (categoryContainer == null) {
             return null;
         }
         ClothingItem parent = parentPage != null ? parentPage : categoryContainer;
 
-        Product product = new Product(url, gender, category);
-        product.setTitle(safeTitle);
-        product.setDescription(content != null ? content : "");
-        product.setSubCategory(requestedKind != null && !requestedKind.equals(category)
-                ? requestedKind : category);
-        try {
-            product.setSource(URI.create(url).getHost());
-        } catch (IllegalArgumentException ignored) {
-            product.setSource("");
-        }
         ClothingItem item = new ClothingItem(safeTitle, url, true);
         item.setProduct(product);
         item.setContent(content);
         return tree.append(parent, item) ? item : null;
+    }
+
+    private boolean isValidProductCandidate(String url, String title, String content, Product product) {
+        String evidence = ((title != null ? title : "") + " "
+                + (content != null ? content : "")).toLowerCase(Locale.ROOT);
+        if (evidence.isBlank()) {
+            return false;
+        }
+
+        boolean clothingEvidence = product != null
+                && ((product.getCategory() != null && !product.getCategory().isBlank())
+                || (product.getBrand() != null && !product.getBrand().isBlank())
+                || (product.getGender() != null && !product.getGender().isBlank())
+                || !product.getStyles().isEmpty()
+                || !product.getColor().isEmpty()
+                || !product.getMaterial().isEmpty()
+                || !product.getSize().isEmpty());
+        if (isProductDetailUrl(url)) {
+            return clothingEvidence;
+        }
+
+        boolean commerceEvidence = PatternHolder.COMMERCE_EVIDENCE.matcher(evidence).find();
+        return clothingEvidence && commerceEvidence;
+    }
+
+    private ClothingItem findProductContainer(ClothingTree tree, Product product) {
+        String gender = product.getGender();
+        if (gender == null || gender.isBlank()) {
+            gender = "未知";
+        }
+        String category = product.getCategory();
+        if (category == null || category.isBlank()) {
+            category = "未分類";
+        }
+        ClothingItem genderNode = tree.findByPath(gender);
+        if (genderNode == null) {
+            return null;
+        }
+        ClothingItem categoryNode = findChild(genderNode, category);
+        if (categoryNode == null) {
+            return null;
+        }
+        String subCategory = product.getSubCategory();
+        if (subCategory == null || subCategory.isBlank() || subCategory.equals(category)) {
+            return categoryNode;
+        }
+        ClothingItem subCategoryNode = findChild(categoryNode, subCategory);
+        if (subCategoryNode == null) {
+            subCategoryNode = new ClothingItem(subCategory, "", false);
+            if (!tree.append(categoryNode, subCategoryNode)) {
+                return null;
+            }
+        }
+        return subCategoryNode;
+    }
+
+    private static final class PatternHolder {
+        private static final java.util.regex.Pattern COMMERCE_EVIDENCE =
+                java.util.regex.Pattern.compile(
+                        "(?:nt\\$|twd\\s*|\\$\\s*[0-9]|¥\\s*[0-9]|￥\\s*[0-9]|"
+                                + "加入購物車|立即購買|購物車|add\\s+to\\s+cart|buy\\s+now|"
+                                + "商品價格|商品售價)",
+                        java.util.regex.Pattern.CASE_INSENSITIVE);
     }
 
     private ClothingItem findProductContainer(ClothingTree tree, List<Keyword> keywords) {
@@ -346,14 +410,13 @@ public class ClothingManager {
             return null;
         }
         String gender = findKeyword(keywords, "性別");
-        if (gender == null || "Unisex".equalsIgnoreCase(gender)) {
+        if (gender == null) {
+            gender = "未知";
+        } else if ("Unisex".equalsIgnoreCase(gender)) {
             gender = "中性款";
         }
         String requestedKind = findKeyword(keywords, "種類");
         String category = mapToCategory(requestedKind);
-        if (category == null) {
-            category = "上衣";
-        }
 
         ClothingItem genderNode = tree.findByPath(gender);
         ClothingItem categoryNode = genderNode != null ? findChild(genderNode, category) : null;
@@ -395,35 +458,7 @@ public class ClothingManager {
     }
 
     private String mapToCategory(String kind) {
-        if (kind == null) {
-            return null;
-        }
-        switch (kind) {
-            case "上衣":
-            case "襯衫":
-            case "T恤":
-            case "針織衫":
-            case "連帽衫":
-                return "上衣";
-            case "下身":
-            case "長裙":
-            case "短裙":
-            case "牛仔褲":
-            case "休閒褲":
-            case "寬褲":
-                return "下身";
-            case "套裝":
-            case "洋裝":
-                return "套裝";
-            case "外套":
-            case "大衣":
-            case "夾克":
-                return "外套";
-            case "配件":
-                return "配件";
-            default:
-                return "上衣";
-        }
+        return Product.topLevelCategoryFor(kind);
     }
 
     private String titleFromContent(String content) {
@@ -505,38 +540,12 @@ public class ClothingManager {
 
         for (ClothingTree tree : trees) {
             tree.resetScores();
-            Set<ClothingItem> candidateSet = new LinkedHashSet<>();
-
-            if (!categoryKeywords.isEmpty()) {
-                for (Keyword catKw : categoryKeywords) {
-                    if (targetGender != null) {
-                        // 有指定性別與種類
-                        for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
-                            if (isUnderGender(node, targetGender)) {
-                                node.setSelfScore(catKw.getWeight());
-                                candidateSet.addAll(tree.findProductsUnder(node));
-                            }
-                        }
-                    } else {
-                        // 不指定性別，跨性別找同名品類
-                        for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
-                            node.setSelfScore(catKw.getWeight());
-                        }
-                        candidateSet.addAll(tree.findByCategory(catKw.getName()));
-                    }
+            List<ClothingItem> candidates = new ArrayList<>();
+            for (ClothingItem candidate : tree.findProductsUnder(tree.getRoot())) {
+                if (matchesQueryAttributes(candidate.getProduct(), targetGender, categoryKeywords)) {
+                    candidates.add(candidate);
                 }
-            } else if (targetGender != null) {
-                ClothingItem genderNode = tree.findByPath(targetGender);
-                if (genderNode != null) {
-                    genderNode.setSelfScore(5.0);
-                    candidateSet.addAll(tree.findProductsUnder(genderNode));
-                }
-            } else {
-                // 未指定性別與種類時，搜尋整棵樹所有商品
-                candidateSet.addAll(tree.findProductsUnder(tree.getRoot()));
             }
-
-            List<ClothingItem> candidates = new ArrayList<>(candidateSet);
             for (ClothingItem item : candidates) {
                 item.matchKeywords(keywords);
             }
@@ -546,11 +555,40 @@ public class ClothingManager {
             allTopResults.addAll(tree.rank(candidates, k));
         }
 
-        allTopResults.sort(Comparator.comparingDouble(ClothingItem::getSum).reversed());
+        allTopResults.sort((left, right) -> ClothingTree.compareRanked(right, left));
         if (allTopResults.size() > k) {
             return new ArrayList<>(allTopResults.subList(0, k));
         }
         return allTopResults;
+    }
+
+    private boolean matchesQueryAttributes(
+            Product product, String targetGender, List<Keyword> categoryKeywords) {
+        if (product == null) {
+            return false;
+        }
+        String actualGender = product.getGender();
+        if (targetGender != null && actualGender != null && !actualGender.isBlank()
+                && !targetGender.equalsIgnoreCase(actualGender)
+                && !"中性款".equalsIgnoreCase(actualGender)) {
+            return false;
+        }
+        if (categoryKeywords.isEmpty()) {
+            return true;
+        }
+        for (Keyword categoryKeyword : categoryKeywords) {
+            List<String> categories = product.getAttribute("種類");
+            for (String category : categories) {
+                if (category != null && category.equalsIgnoreCase(categoryKeyword.getName())) {
+                    return true;
+                }
+            }
+            String description = product.getSearchText().toLowerCase(Locale.ROOT);
+            if (description.contains(categoryKeyword.getName().toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private SearchResponse copyResponse(SearchResponse response, boolean fromCache) {
@@ -572,7 +610,12 @@ public class ClothingManager {
             }
             copies.add(copy);
         }
-        return new SearchResponse(copies, response.getRelatedKeywords(), fromCache);
+        return new SearchResponse(
+                copies,
+                response.getRelatedKeywords(),
+                fromCache,
+                copies.isEmpty() ? SearchResponse.Status.NO_RESULTS : SearchResponse.Status.SUCCESS,
+                response.getMessage());
     }
 
     private Product copyProduct(Product source) {
@@ -594,12 +637,4 @@ public class ClothingManager {
         return copy;
     }
 
-    private boolean isUnderGender(ClothingItem node, String gender) {
-        ClothingItem curr = node.getParent();
-        while (curr != null) {
-            if (curr.getName().equalsIgnoreCase(gender)) return true;
-            curr = curr.getParent();
-        }
-        return false;
-    }
 }

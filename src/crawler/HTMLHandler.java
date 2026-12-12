@@ -20,8 +20,11 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.text.Normalizer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 組員 D 負責
@@ -212,7 +215,7 @@ public class HTMLHandler {
         if (html == null || html.isEmpty()) return priorityLinks;
 
         Set<String> duplicate = new HashSet<>(); //防止網頁重複出現
-        int maxTotal = 4;
+        int maxTotal = 8;
         int searchFrom = 0;
         int attributeLength = "href=".length();
 
@@ -329,7 +332,7 @@ public class HTMLHandler {
                 "品牌", "官網", "推薦", "精選", "衣服", "以及", "這款", "此款", "適合", "可以"
         );
         Set<String> allCandidates = new LinkedHashSet<>();
-        for (String candidate : Keyword.getRegisteredTerms()) {
+        for (String candidate : Keyword.getCanonicalTerms()) {
             if (!"通路".equals(new Keyword(candidate).getType())) {
                 allCandidates.add(candidate);
             }
@@ -411,13 +414,195 @@ public class HTMLHandler {
     }
 
     /**
-     * TODO (組員 D): 輔助方法 - 將爬取到的網址與文字解析並封裝成 Product 物件
+     * @deprecated Use {@link #parseToProductFromContent(String, String, String)}.
+     * Caller-supplied classification values may represent query intent, not product facts.
      */
+    @Deprecated
     public Product parseToProduct(String url, String gender, String category) {
         String html = getHTML(url);
         String body = getBody(html);
-        Product product = new Product(url, gender, category);
-        product.setDescription(body);
+        return parseToProductFromContent(url, "", body);
+    }
+
+    public Product parseToProductFromContent(String url, String title, String content) {
+        String text = content != null ? content.trim() : "";
+        String normalizedTitle = title != null && !title.isBlank()
+                ? title.trim()
+                : titleFromContent(text);
+        Product product = new Product(url, null, null);
+        product.setTitle(normalizedTitle);
+        product.setDescription(text);
+        product.setSource(normalizeSource(hostFromUrl(url)));
+
+        String brand = inferBrand(url, normalizedTitle, text);
+        if (!brand.isEmpty()) {
+            product.setBrand(brand);
+        }
+
+        String gender = findRegisteredTerm(normalizedTitle, "性別");
+        if (gender.isEmpty()) {
+            gender = findRegisteredTerm(text, "性別");
+        }
+        if (!gender.isEmpty()) {
+            product.setGender(normalizeGender(gender));
+        }
+
+        String searchable = normalizedTitle + " " + text;
+        List<String> styles = findRegisteredTerms(searchable, "風格");
+        List<String> colors = findRegisteredTerms(searchable, "顏色");
+        List<String> materials = findRegisteredTerms(searchable, "材質");
+        List<String> sizes = findRegisteredTerms(searchable, "尺寸");
+        product.setStyles(styles);
+        product.setColor(colors);
+        product.setMaterial(materials);
+        product.setSize(sizes);
+
+        String kind = findRegisteredTerm(normalizedTitle, "種類");
+        if (kind.isEmpty()) {
+            kind = findRegisteredTerm(text, "種類");
+        }
+        if (!kind.isEmpty()) {
+            String category = Product.topLevelCategoryFor(kind);
+            product.setCategory(category);
+            product.setSubCategory(kind.equals(category) ? "" : kind);
+        }
+
+        Matcher imageMatcher = Pattern.compile(
+                "(?i)https?://[^\\s\"'<>]+?\\.(?:png|jpe?g|webp)(?:\\?[^\\s\"'<>]*)?")
+                .matcher(text);
+        if (imageMatcher.find()) {
+            product.setImageUrl(imageMatcher.group());
+        }
+
+        Matcher priceMatcher = Pattern.compile(
+                "(?i)(?:(?:NT\\$|TWD\\s*|\\$|¥|￥)\\s*|(?:price|售價|價格)\\s*[:：]?\\s*)"
+                        + "([0-9][0-9,]*)")
+                .matcher(text);
+        if (priceMatcher.find()) {
+            try {
+                product.setPrice(Integer.parseInt(priceMatcher.group(1).replace(",", "")));
+            } catch (NumberFormatException ignored) {
+            }
+        }
         return product;
+    }
+
+    private String inferBrand(String url, String title, String content) {
+        String host = hostFromUrl(url).toLowerCase(Locale.ROOT);
+        Map<String, String> knownHosts = Map.of(
+                "uniqlo.com", "UNIQLO",
+                "gu-global.com", "GU",
+                "airspaceonline.com", "AIR SPACE",
+                "zara.com", "ZARA",
+                "muji.com", "MUJI"
+        );
+        for (Map.Entry<String, String> entry : knownHosts.entrySet()) {
+            if (host.equals(entry.getKey()) || host.endsWith("." + entry.getKey())) {
+                return entry.getValue();
+            }
+        }
+        String brand = findRegisteredTerm(title, "品牌");
+        return brand.isEmpty() ? findRegisteredTerm(content, "品牌") : brand;
+    }
+
+    private String hostFromUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return "";
+        }
+        try {
+            String host = java.net.URI.create(url).getHost();
+            return host != null ? host.toLowerCase(Locale.ROOT) : "";
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+    }
+
+    private String normalizeSource(String host) {
+        String normalized = host != null ? host.toLowerCase(Locale.ROOT) : "";
+        if (normalized.startsWith("www.")) {
+            normalized = normalized.substring(4);
+        }
+        if (normalized.equals("dappei.com")) {
+            return "Dappei";
+        }
+        if (normalized.equals("stylehint.com")) {
+            return "StyleHint";
+        }
+        return normalized;
+    }
+
+    private String findRegisteredTerm(String text, String type) {
+        List<String> terms = new ArrayList<>(Keyword.getRegisteredTerms(type));
+        terms.sort((left, right) -> {
+            int lengthOrder = Integer.compare(right.length(), left.length());
+            return lengthOrder != 0 ? lengthOrder : left.compareToIgnoreCase(right);
+        });
+        for (String term : terms) {
+            if (containsTerm(text, term)) {
+                return new Keyword(term).getName();
+            }
+        }
+        return "";
+    }
+
+    private List<String> findRegisteredTerms(String text, String type) {
+        List<String> matches = new ArrayList<>();
+        List<String> terms = new ArrayList<>(Keyword.getRegisteredTerms(type));
+        terms.sort((left, right) -> {
+            int lengthOrder = Integer.compare(right.length(), left.length());
+            return lengthOrder != 0 ? lengthOrder : left.compareToIgnoreCase(right);
+        });
+        for (String term : terms) {
+            String canonical = new Keyword(term).getName();
+            if (containsTerm(text, term) && !matches.contains(canonical)) {
+                matches.add(canonical);
+            }
+        }
+        return matches;
+    }
+
+    private boolean containsTerm(String text, String term) {
+        if (text == null || text.isEmpty() || term == null || term.isEmpty()) {
+            return false;
+        }
+        String haystack = text.toLowerCase(Locale.ROOT);
+        String needle = term.toLowerCase(Locale.ROOT);
+        int from = 0;
+        while ((from = haystack.indexOf(needle, from)) >= 0) {
+            int end = from + needle.length();
+            if ((!isAsciiWordCharacter(needle.charAt(0)) || from == 0
+                    || !isAsciiWordCharacter(haystack.charAt(from - 1)))
+                    && (!isAsciiWordCharacter(needle.charAt(needle.length() - 1))
+                    || end == haystack.length()
+                    || !isAsciiWordCharacter(haystack.charAt(end)))) {
+                return true;
+            }
+            from = end;
+        }
+        return false;
+    }
+
+    private boolean isAsciiWordCharacter(char character) {
+        return (character >= 'A' && character <= 'Z')
+                || (character >= 'a' && character <= 'z')
+                || (character >= '0' && character <= '9');
+    }
+
+    private String normalizeGender(String gender) {
+        if ("Unisex".equalsIgnoreCase(gender)) {
+            return "中性款";
+        }
+        return gender;
+    }
+
+    private String titleFromContent(String content) {
+        if (content == null || content.isBlank()) {
+            return "";
+        }
+        String cleaned = content.replaceAll("https?://\\S+", " ")
+                .replaceAll("(?i)\\bprice\\s+[0-9][0-9,.]*", " ")
+                .trim();
+        String title = cleaned.split("[。！？.!?\\n]", 2)[0].trim();
+        return title.length() > 100 ? title.substring(0, 100) : title;
     }
 }
