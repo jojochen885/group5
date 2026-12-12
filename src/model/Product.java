@@ -80,6 +80,38 @@ public class Product {
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
 
+    public static String topLevelCategoryFor(String kind) {
+        if (kind == null) {
+            return "未分類";
+        }
+        switch (kind) {
+            case "上衣":
+            case "襯衫":
+            case "T恤":
+            case "針織衫":
+            case "連帽衫":
+                return "上衣";
+            case "下身":
+            case "長裙":
+            case "短裙":
+            case "牛仔褲":
+            case "休閒褲":
+            case "寬褲":
+                return "下身";
+            case "套裝":
+            case "洋裝":
+                return "套裝";
+            case "外套":
+            case "大衣":
+            case "夾克":
+                return "外套";
+            case "配件":
+                return "配件";
+            default:
+                return "未分類";
+        }
+    }
+
     /**
      * 串接描述與標籤成一段文字供表外關鍵字比對
      */

@@ -29,7 +29,9 @@ public class ScrapeRouter {
             "styleText",
             "description",
             "brand",
-            "Price"
+            "Price", "price",
+            "image", "imageUrl", "imageURL",
+            "gender", "size", "category"
     );
 
     private final HTMLHandler htmlHandler;
@@ -43,7 +45,7 @@ public class ScrapeRouter {
     /**
     - 依網址特性分流抓取與解析內容：
     - 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API
-    - 2. 其他已知網址的動態網站（include_domains 中的網址）-> 走 Tavily 補抓
+    - 2. 已知動態網站（目前為 StyleHint）-> 走 Tavily 補抓
     - 3. 一般網頁 -> 抓 HTML + 額外 JSON 屬性 + 隱藏屬性擷取 + getBody 純文字
     - 4. 以上皆無有效內容 -> Tavily 備援
      */
@@ -61,7 +63,7 @@ public class ScrapeRouter {
             return searchWithTavily(effectiveQuery);
         }
 
-        // 2. 其他已知網址的動態網站（include_domains 中的網址）-> 走 Tavily 補抓
+        // 2. 已知動態網站（目前為 StyleHint）-> 走 Tavily 補抓
         if (isOtherDynamicSpaSite(targetUrl)) {
             return searchWithTavily(effectiveQuery);
         }
@@ -85,6 +87,11 @@ public class ScrapeRouter {
     private String mergeGeneralPageContent(String targetUrl, String html) {
         StringBuilder combined = new StringBuilder();
 
+        String metadataText = extractMetaProductMetadata(html);
+        if (!metadataText.isBlank()) {
+            combined.append(metadataText).append(" ");
+        }
+
         String extraJsonText = extractExtraJsonAttributes(html);
         if (!extraJsonText.isBlank()) {
             combined.append(extraJsonText).append(" ");
@@ -103,6 +110,99 @@ public class ScrapeRouter {
         }
 
         return collapseWhitespace(combined.toString());
+    }
+
+    private String extractMetaProductMetadata(String html) {
+        Set<String> values = new LinkedHashSet<>();
+        int searchFrom = 0;
+        while (searchFrom < html.length()) {
+            int tagStart = indexOfIgnoreCase(html, "<meta", searchFrom);
+            if (tagStart < 0) {
+                break;
+            }
+            int tagEnd = findTagEnd(html, tagStart + 5);
+            if (tagEnd < 0) {
+                break;
+            }
+            String tag = html.substring(tagStart, tagEnd + 1);
+            String property = extractAttribute(tag, "property");
+            if (property.isBlank()) {
+                property = extractAttribute(tag, "name");
+            }
+            String normalizedProperty = property.toLowerCase(Locale.ROOT);
+            if (normalizedProperty.equals("og:title")
+                    || normalizedProperty.equals("og:image")
+                    || normalizedProperty.equals("og:image:secure_url")
+                    || normalizedProperty.equals("og:price:amount")
+                    || normalizedProperty.equals("product:price:amount")
+                    || normalizedProperty.equals("product:price:currency")
+                    || normalizedProperty.equals("product:brand")) {
+                String value = extractAttribute(tag, "content");
+                if (!value.isBlank()) {
+                    values.add(normalizedProperty.contains("price") ? "price " + value : value);
+                }
+            }
+            searchFrom = tagEnd + 1;
+        }
+        return String.join(" ", values);
+    }
+
+    private String extractAttribute(String tag, String attributeName) {
+        int searchFrom = 0;
+        while (searchFrom < tag.length()) {
+            int start = indexOfIgnoreCase(tag, attributeName, searchFrom);
+            if (start < 0) {
+                return "";
+            }
+            int end = start + attributeName.length();
+            if ((start > 0 && isAttributeNameCharacter(tag.charAt(start - 1)))
+                    || (end < tag.length() && isAttributeNameCharacter(tag.charAt(end)))) {
+                searchFrom = end;
+                continue;
+            }
+            int valueStart = skipWhitespace(tag, end);
+            if (valueStart >= tag.length() || tag.charAt(valueStart) != '=') {
+                searchFrom = end;
+                continue;
+            }
+            valueStart = skipWhitespace(tag, valueStart + 1);
+            if (valueStart >= tag.length()) {
+                return "";
+            }
+            char quote = tag.charAt(valueStart);
+            if (quote == '"' || quote == '\'') {
+                int valueEnd = tag.indexOf(quote, valueStart + 1);
+                return valueEnd >= 0 ? tag.substring(valueStart + 1, valueEnd).trim() : "";
+            }
+            int valueEnd = valueStart;
+            while (valueEnd < tag.length() && !Character.isWhitespace(tag.charAt(valueEnd))
+                    && tag.charAt(valueEnd) != '>') {
+                valueEnd++;
+            }
+            return tag.substring(valueStart, valueEnd).trim();
+        }
+        return "";
+    }
+
+    private boolean isAttributeNameCharacter(char character) {
+        return Character.isLetterOrDigit(character) || character == '-' || character == '_';
+    }
+
+    private int findTagEnd(String html, int start) {
+        char quote = 0;
+        for (int position = start; position < html.length(); position++) {
+            char current = html.charAt(position);
+            if (quote != 0) {
+                if (current == quote) {
+                    quote = 0;
+                }
+            } else if (current == '"' || current == '\'') {
+                quote = current;
+            } else if (current == '>') {
+                return position;
+            }
+        }
+        return -1;
     }
 
     // 判斷是否為 Uniqlo 和 GU 台灣商品網址或 API 網址
@@ -228,19 +328,38 @@ public class ScrapeRouter {
                     continue;
                 }
                 valueStart = skipWhitespace(jsonPayload, valueStart + 1);
-                if (valueStart >= jsonPayload.length() || jsonPayload.charAt(valueStart) != '"') {
+                if (valueStart >= jsonPayload.length()) {
+                    break;
+                }
+                String value;
+                int valueEnd;
+                if (jsonPayload.charAt(valueStart) == '"') {
+                    valueEnd = findUnescapedQuote(jsonPayload, valueStart + 1);
+                    if (valueEnd < 0) {
+                        break;
+                    }
+                    value = decodeUnicodeEscapes(
+                            jsonPayload.substring(valueStart + 1, valueEnd)).trim();
+                    searchFrom = valueEnd + 1;
+                } else if (Character.isDigit(jsonPayload.charAt(valueStart))) {
+                    valueEnd = valueStart;
+                    while (valueEnd < jsonPayload.length()
+                            && (Character.isDigit(jsonPayload.charAt(valueEnd))
+                            || jsonPayload.charAt(valueEnd) == '.')) {
+                        valueEnd++;
+                    }
+                    value = jsonPayload.substring(valueStart, valueEnd).trim();
+                    if ("price".equalsIgnoreCase(key)) {
+                        value = "price " + value;
+                    }
+                    searchFrom = valueEnd;
+                } else {
                     searchFrom = fieldStart + field.length();
                     continue;
                 }
-                int valueEnd = findUnescapedQuote(jsonPayload, valueStart + 1);
-                if (valueEnd < 0) {
-                    break;
-                }
-                String value = decodeUnicodeEscapes(jsonPayload.substring(valueStart + 1, valueEnd)).trim();
                 if (!value.isEmpty()) {
                     collected.add(value);
                 }
-                searchFrom = valueEnd + 1;
             }
         }
 
@@ -436,24 +555,19 @@ public class ScrapeRouter {
         if (tavilySearcher == null || query == null || query.isBlank()) {
             return "";
         }
-        try {
-            List<String> snippets = tavilySearcher.search(query);
-            if (snippets == null || snippets.isEmpty()) {
-                return "";
-            }
-            StringBuilder combined = new StringBuilder();
-            for (String snippet : snippets) {
-                if (snippet != null && !snippet.isBlank()) {
-                    if (combined.length() > 0) {
-                        combined.append(' ');
-                    }
-                    combined.append(snippet);
-                }
-            }
-            return collapseWhitespace(combined.toString());
-        } catch (Exception e) {
-            System.err.println("[ScrapeRouter] Tavily fallback failed for query \"" + query + "\": " + e.getMessage());
+        List<String> snippets = tavilySearcher.search(query);
+        if (snippets == null || snippets.isEmpty()) {
             return "";
         }
+        StringBuilder combined = new StringBuilder();
+        for (String snippet : snippets) {
+            if (snippet != null && !snippet.isBlank()) {
+                if (combined.length() > 0) {
+                    combined.append(' ');
+                }
+                combined.append(snippet);
+            }
+        }
+        return collapseWhitespace(combined.toString());
     }
 }

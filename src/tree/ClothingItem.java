@@ -78,6 +78,10 @@ public class ClothingItem {
                         break;
                     }
                 }
+                if (count == 0 && (attributes.isEmpty() || "通路".equals(type))
+                        && containsRegisteredTerm(product.getSearchText(), kw.getName())) {
+                    count = 1;
+                }
             } else {
                 String fullText = "";
 
@@ -97,9 +101,39 @@ public class ClothingItem {
                     index += target.length();
                 }
             }
+
             copy.setCount(count);
             this.keywords.add(copy);
         }
+    }
+
+    private boolean containsRegisteredTerm(String text, String canonicalTerm) {
+        if (text == null || canonicalTerm == null || canonicalTerm.isBlank()) {
+            return false;
+        }
+        String lowerText = text.toLowerCase(java.util.Locale.ROOT);
+        for (String term : Keyword.getTermsForCanonical(canonicalTerm)) {
+            String lowerTerm = term.toLowerCase(java.util.Locale.ROOT);
+            int from = 0;
+            while ((from = lowerText.indexOf(lowerTerm, from)) >= 0) {
+                int end = from + lowerTerm.length();
+                if ((!isAsciiWordCharacter(lowerTerm.charAt(0)) || from == 0
+                        || !isAsciiWordCharacter(lowerText.charAt(from - 1)))
+                        && (!isAsciiWordCharacter(lowerTerm.charAt(lowerTerm.length() - 1))
+                        || end == lowerText.length()
+                        || !isAsciiWordCharacter(lowerText.charAt(end)))) {
+                    return true;
+                }
+                from = end;
+            }
+        }
+        return false;
+    }
+
+    private boolean isAsciiWordCharacter(char character) {
+        return (character >= 'A' && character <= 'Z')
+                || (character >= 'a' && character <= 'z')
+                || (character >= '0' && character <= '9');
     }
 
 

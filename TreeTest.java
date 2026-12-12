@@ -1,6 +1,7 @@
 
 import tree.ClothingTree;
 import tree.ClothingItem;
+import model.Product;
 import java.util.List;
 
 public class TreeTest {
@@ -270,21 +271,65 @@ for (ClothingItem item : products) {
 
 System.out.println("總數：" + products.size());
 
+ClothingTree normalizedUrlTree = new ClothingTree("URL normalization");
+ClothingItem normalizedCategory = new ClothingItem("上衣", "", false);
+normalizedUrlTree.append(normalizedUrlTree.getRoot(), normalizedCategory);
+ClothingItem tracked = new ClothingItem(
+        "Tracked", "https://shop.example/product/42?utm_source=mail#details", true);
+ClothingItem sameProductUrl = new ClothingItem(
+        "Tracked", "https://shop.example/product/42?utm_source=search", true);
+assert normalizedUrlTree.append(normalizedCategory, tracked)
+        : "The first normalized URL should be accepted";
+assert !normalizedUrlTree.append(normalizedCategory, sameProductUrl)
+        : "Tracking parameters and fragments should not bypass URL deduplication";
 
+ClothingTree rankingTree = new ClothingTree("Stable ranking");
+ClothingItem rankingCategory = new ClothingItem("上衣", "", false);
+rankingTree.append(rankingTree.getRoot(), rankingCategory);
+ClothingItem sparse = new ClothingItem("Item", "https://shop.example/a", true);
+sparse.setProduct(new Product(sparse.getUrl(), null, null));
+sparse.setSum(10);
+ClothingItem complete = new ClothingItem("Item", "https://shop.example/b", true);
+Product completeProduct = new Product(complete.getUrl(), "女裝", "上衣");
+completeProduct.setBrand("Example");
+completeProduct.setImageUrl("https://shop.example/item.jpg");
+complete.setProduct(completeProduct);
+complete.setSum(10);
+rankingTree.append(rankingCategory, sparse);
+rankingTree.append(rankingCategory, complete);
+assert rankingTree.rank(List.of(sparse, complete), 1).get(0) == complete
+        : "Equal scores should prefer the more complete product record";
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+ClothingTree fingerprintTree = new ClothingTree("Product fingerprints");
+ClothingItem fingerprintCategory = new ClothingItem("上衣", "", false);
+fingerprintTree.append(fingerprintTree.getRoot(), fingerprintCategory);
+Product blackVariant = new Product("https://shop.example/item/a", "女裝", "上衣");
+blackVariant.setBrand("Example");
+blackVariant.setTitle("Basic shirt");
+blackVariant.setColor(List.of("黑色"));
+ClothingItem blackFirst = new ClothingItem(
+        blackVariant.getTitle(), blackVariant.getUrl(), true);
+blackFirst.setProduct(blackVariant);
+assert fingerprintTree.append(fingerprintCategory, blackFirst)
+        : "A product fingerprint should be accepted once";
+Product blackDuplicate = new Product("https://shop.example/item/b", "女裝", "上衣");
+blackDuplicate.setBrand("Example");
+blackDuplicate.setTitle("Basic shirt");
+blackDuplicate.setColor(List.of("黑色"));
+ClothingItem blackSecond = new ClothingItem(
+        blackDuplicate.getTitle(), blackDuplicate.getUrl(), true);
+blackSecond.setProduct(blackDuplicate);
+assert !fingerprintTree.append(fingerprintCategory, blackSecond)
+        : "Same-host duplicate product records should be deduplicated";
+Product whiteVariant = new Product("https://shop.example/item/c", "女裝", "上衣");
+whiteVariant.setBrand("Example");
+whiteVariant.setTitle("Basic shirt");
+whiteVariant.setColor(List.of("白色"));
+ClothingItem whiteItem = new ClothingItem(
+        whiteVariant.getTitle(), whiteVariant.getUrl(), true);
+whiteItem.setProduct(whiteVariant);
+assert fingerprintTree.append(fingerprintCategory, whiteItem)
+        : "Distinct color variants should remain separate products";
 
 
     }
