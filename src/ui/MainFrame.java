@@ -14,19 +14,14 @@ import java.awt.geom.RoundRectangle2D;
 import java.util.concurrent.ExecutionException;
 import java.net.URI;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 跨平台服飾智慧搜尋與排序引擎 - 日系奶茶極簡風 Java Swing 介面
- * 支援圓角卡片、漸層橫幅、左側篩選欄、雙欄網格排版與關鍵字匹配進度條
+ * 支援圓角卡片、漸層橫幅、搜尋引擎主視圖排版與關鍵字匹配進度條
  */
 public class MainFrame extends JFrame {
     private JTextField keywordField;
-    private JCheckBox koreanCheckBox;
-    private JCheckBox japaneseCheckBox;
-    private final Map<String, JCheckBox> extraFilterBoxes = new LinkedHashMap<>();
 
     private JLabel statusLabel;
     private JPanel relatedKeywordsPanel;
@@ -37,7 +32,6 @@ public class MainFrame extends JFrame {
 
     // 溫柔日系無印 / 奶茶風調色盤
     private static final Color BG_CREAM = new Color(250, 247, 242);        // 暖燕麥底色
-    private static final Color BG_SIDEBAR = new Color(244, 238, 229);      // 淺焙奶茶側邊欄
     private static final Color BG_CARD = new Color(255, 253, 250);         // 柔白卡片底
     private static final Color GRADIENT_START = new Color(184, 145, 112);  // 焦糖奶茶漸層起點
     private static final Color GRADIENT_END = new Color(143, 108, 82);     // 深焙摩卡漸層終點
@@ -96,14 +90,14 @@ public class MainFrame extends JFrame {
         RoundedPanel searchBarWrapper = new RoundedPanel(24, Color.WHITE, new Color(220, 205, 190));
         searchBarWrapper.setLayout(new BorderLayout(8, 0));
         searchBarWrapper.setBorder(new EmptyBorder(6, 16, 6, 8));
-        searchBarWrapper.setPreferredSize(new Dimension(450, 46));
+        searchBarWrapper.setPreferredSize(new Dimension(480, 46));
 
         keywordField = new JTextField();
         keywordField.setBorder(BorderFactory.createEmptyBorder());
         keywordField.setOpaque(false);
         keywordField.setFont(getCustomFont(Font.PLAIN, 14));
         keywordField.setForeground(TEXT_PRIMARY);
-        keywordField.setToolTipText("輸入穿搭關鍵字，例如：白色 紡紗 長裙、UNIQLO 外套");
+        keywordField.setToolTipText("輸入穿搭關鍵字，例如：日系 寬褲、白色 長裙、UNIQLO 外套");
 
         RoundedButton searchBtn = new RoundedButton("搜尋穿搭", ACCENT_CARAMEL, ACCENT_HOVER, Color.WHITE, 18);
         searchBtn.setFont(getCustomFont(Font.BOLD, 13));
@@ -119,68 +113,18 @@ public class MainFrame extends JFrame {
 
         root.add(header, BorderLayout.NORTH);
 
-        // 2. 主體雙區配置（左側邊欄篩選 + 右側雙欄卡片網格）
-        JPanel bodyContainer = new JPanel(new BorderLayout(20, 0));
+        // 2. 主體搜尋結果區（以搜尋引擎為主的單欄全寬版面）
+        JPanel bodyContainer = new JPanel(new BorderLayout());
         bodyContainer.setBackground(BG_CREAM);
-        bodyContainer.setBorder(new EmptyBorder(20, 24, 20, 24));
+        bodyContainer.setBorder(new EmptyBorder(20, 32, 20, 32));
 
-        // 左側圓角篩選邊欄
-        RoundedPanel sidebar = new RoundedPanel(20, BG_SIDEBAR, BORDER_SOFT);
-        sidebar.setLayout(new BorderLayout());
-        sidebar.setPreferredSize(new Dimension(235, 0));
-        sidebar.setBorder(new EmptyBorder(18, 18, 18, 18));
-
-        JPanel filterGroups = new JPanel();
-        filterGroups.setLayout(new BoxLayout(filterGroups, BoxLayout.Y_AXIS));
-        filterGroups.setOpaque(false);
-
-        JLabel sidebarHeading = new JLabel("條件篩選 FILTER");
-        sidebarHeading.setFont(getCustomFont(Font.BOLD, 14));
-        sidebarHeading.setForeground(TEXT_PRIMARY);
-        sidebarHeading.setAlignmentX(Component.LEFT_ALIGNMENT);
-        filterGroups.add(sidebarHeading);
-        filterGroups.add(Box.createVerticalStrut(14));
-
-        // 風格群組（保留 koreanCheckBox 與 japaneseCheckBox 給 Mediator 讀取）
-        filterGroups.add(createSectionTitle("穿搭風格 Style"));
-        koreanCheckBox = createTeaCheckBox("韓系");
-        japaneseCheckBox = createTeaCheckBox("日系");
-        filterGroups.add(koreanCheckBox);
-        filterGroups.add(japaneseCheckBox);
-        filterGroups.add(registerExtraCheckBox("簡約"));
-        filterGroups.add(registerExtraCheckBox("工裝"));
-        filterGroups.add(Box.createVerticalStrut(12));
-
-        // 性別群組
-        filterGroups.add(createSectionTitle("客群分類 Category"));
-        filterGroups.add(registerExtraCheckBox("女裝"));
-        filterGroups.add(registerExtraCheckBox("男裝"));
-        filterGroups.add(registerExtraCheckBox("中性款"));
-        filterGroups.add(Box.createVerticalStrut(12));
-
-        // 色系群組
-        filterGroups.add(createSectionTitle("熱門色系 Color"));
-        filterGroups.add(registerExtraCheckBox("白色"));
-        filterGroups.add(registerExtraCheckBox("黑色"));
-        filterGroups.add(registerExtraCheckBox("駝色"));
-        filterGroups.add(registerExtraCheckBox("藍色"));
-
-        RoundedButton resetBtn = new RoundedButton("重設所有條件", Color.WHITE, new Color(248, 242, 234), TEXT_SECONDARY, 14);
-        resetBtn.setFont(getCustomFont(Font.PLAIN, 12));
-        resetBtn.setBorderColor(BORDER_SOFT);
-        resetBtn.setPreferredSize(new Dimension(0, 36));
-
-        sidebar.add(filterGroups, BorderLayout.NORTH);
-        sidebar.add(resetBtn, BorderLayout.SOUTH);
-
-        // 右側內容區（狀態與相關推薦 + 可捲動結果卡片）
         JPanel rightContent = new JPanel(new BorderLayout(0, 12));
         rightContent.setOpaque(false);
 
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setOpaque(false);
         statusBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        statusLabel = new JLabel("點擊「搜尋穿搭」或勾選左側風格標籤，探索為你排序的服飾單品");
+        statusLabel = new JLabel("在上方輸入穿搭關鍵字並點擊「搜尋穿搭」，探索為你排序的服飾單品");
         statusLabel.setFont(getCustomFont(Font.PLAIN, 13));
         statusLabel.setForeground(TEXT_SECONDARY);
         statusBar.add(statusLabel, BorderLayout.WEST);
@@ -198,7 +142,7 @@ public class MainFrame extends JFrame {
         rightHeader.add(Box.createVerticalStrut(8));
         rightHeader.add(relatedKeywordsPanel);
 
-        // 單欄網格容器，卡片依序垂直排列並填滿右側寬度
+        // 單欄網格容器，卡片依序垂直排列並填滿寬度
         cardsGridPanel = new JPanel(new GridLayout(0, 1, 0, 16));
         cardsGridPanel.setBackground(BG_CREAM);
 
@@ -216,16 +160,20 @@ public class MainFrame extends JFrame {
         rightContent.add(rightHeader, BorderLayout.NORTH);
         rightContent.add(scrollPane, BorderLayout.CENTER);
 
-        bodyContainer.add(sidebar, BorderLayout.WEST);
         bodyContainer.add(rightContent, BorderLayout.CENTER);
         root.add(bodyContainer, BorderLayout.CENTER);
 
-        // 預設顯示歡迎導引卡片
+        // 預設顯示空白歡迎導引卡片
         renderWelcomeState();
 
         // 3. 事件監聽綁定
         Runnable doSearch = () -> {
             if (searchInProgress) {
+                return;
+            }
+            if (getKeywordText().isEmpty()) {
+                statusLabel.setText("請輸入穿搭關鍵字後再進行搜尋");
+                renderWelcomeState();
                 return;
             }
             searchInProgress = true;
@@ -268,59 +216,6 @@ public class MainFrame extends JFrame {
                 }
             }
         });
-
-        // 勾選左側篩選標籤時自動即時刷新搜尋結果
-        ActionListener autoFilterListener = e -> {
-            if (!getKeywordText().isEmpty() || isKoreanChecked() || isJapaneseChecked()) {
-                doSearch.run();
-            }
-        };
-        koreanCheckBox.addActionListener(autoFilterListener);
-        japaneseCheckBox.addActionListener(autoFilterListener);
-        for (JCheckBox cb : extraFilterBoxes.values()) {
-            cb.addActionListener(autoFilterListener);
-        }
-
-        resetBtn.addActionListener(e -> {
-            keywordField.setText("");
-            koreanCheckBox.setSelected(false);
-            japaneseCheckBox.setSelected(false);
-            for (JCheckBox cb : extraFilterBoxes.values()) {
-                cb.setSelected(false);
-            }
-            statusLabel.setText("已清除所有條件，請重新輸入關鍵字或勾選風格");
-            renderWelcomeState();
-        });
-
-        keywordField.setText("日系 寬褲");
-        doSearch.run();
-    }
-
-    private JLabel createSectionTitle(String title) {
-        JLabel label = new JLabel(title);
-        label.setFont(getCustomFont(Font.BOLD, 12));
-        label.setForeground(ACCENT_CARAMEL);
-        label.setBorder(new EmptyBorder(0, 0, 6, 0));
-        label.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return label;
-    }
-
-    private JCheckBox createTeaCheckBox(String text) {
-        JCheckBox cb = new JCheckBox(text);
-        cb.setFont(getCustomFont(Font.PLAIN, 13));
-        cb.setForeground(TEXT_PRIMARY);
-        cb.setOpaque(false);
-        cb.setFocusPainted(false);
-        cb.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        cb.setBorder(new EmptyBorder(3, 2, 3, 2));
-        cb.setAlignmentX(Component.LEFT_ALIGNMENT);
-        return cb;
-    }
-
-    private JCheckBox registerExtraCheckBox(String keyword) {
-        JCheckBox cb = createTeaCheckBox(keyword);
-        extraFilterBoxes.put(keyword, cb);
-        return cb;
     }
 
     private void renderWelcomeState() {
@@ -330,14 +225,14 @@ public class MainFrame extends JFrame {
 
         RoundedPanel welcomeCard = new RoundedPanel(20, BG_CARD, BORDER_SOFT);
         welcomeCard.setLayout(new BoxLayout(welcomeCard, BoxLayout.Y_AXIS));
-        welcomeCard.setBorder(new EmptyBorder(36, 32, 36, 32));
+        welcomeCard.setBorder(new EmptyBorder(48, 32, 48, 32));
 
         JLabel title = new JLabel("探索專屬於你的日系穿搭靈感");
-        title.setFont(getCustomFont(Font.BOLD, 17));
+        title.setFont(getCustomFont(Font.BOLD, 18));
         title.setForeground(TEXT_PRIMARY);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel hint = new JLabel("試試在上方搜尋框輸入「白色 長裙」，或直接勾選左側的「日系」查看演算法加權排序！");
+        JLabel hint = new JLabel("試試在上方搜尋框輸入「日系 寬褲」、「白色 長裙」或「韓系 外套」開始檢索！");
         hint.setFont(getCustomFont(Font.PLAIN, 13));
         hint.setForeground(TEXT_SECONDARY);
         hint.setBorder(new EmptyBorder(10, 0, 0, 0));
@@ -379,7 +274,7 @@ public class MainFrame extends JFrame {
             msg.setForeground(TEXT_PRIMARY);
             msg.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-            JLabel sub = new JLabel("建議減少左側勾選條件，或改用「長裙」、「白色」等核心詞彙重新搜尋。");
+            JLabel sub = new JLabel("建議精簡搜尋條件，或改用「長裙」、「白色」等核心詞彙重新搜尋。");
             sub.setFont(getCustomFont(Font.PLAIN, 13));
             sub.setForeground(TEXT_SECONDARY);
             sub.setBorder(new EmptyBorder(8, 0, 0, 0));
@@ -650,17 +545,11 @@ public class MainFrame extends JFrame {
 
     // --- 供 ClothingUIMediator 呼叫的既有接口 ---
     public String getKeywordText() {
-        StringBuilder sb = new StringBuilder(keywordField.getText().trim());
-        for (Map.Entry<String, JCheckBox> entry : extraFilterBoxes.entrySet()) {
-            if (entry.getValue().isSelected()) {
-                sb.append(" ").append(entry.getKey());
-            }
-        }
-        return sb.toString().trim();
+        return keywordField.getText().trim();
     }
 
-    public boolean isKoreanChecked() { return koreanCheckBox.isSelected(); }
-    public boolean isJapaneseChecked() { return japaneseCheckBox.isSelected(); }
+    public boolean isKoreanChecked() { return false; }
+    public boolean isJapaneseChecked() { return false; }
 
     // ================= 自訂圓角與漸層 UI 元件 =================
 
