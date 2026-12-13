@@ -1,6 +1,7 @@
 package crawler;
 
 import model.Product;
+import model.Article;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -30,15 +31,124 @@ import java.text.Normalizer;
  * （建議可引入 Jsoup 套件提升解析穩定度；此骨架先以標準 Java API 確保可直接編譯）
  */
 public class HTMLHandler {
+    public enum PageType {
+        PRODUCT,
+        CATEGORY,
+        BRAND_HOME,
+        ARTICLE,
+        INVALID
+    }
+
+    private static final Pattern PRODUCT_DETAIL_URL = Pattern.compile(
+            "(?i)(?:/(?:products?|items?|pdp|goods|detail|p)(?:/|[.?#])|"
+                    + "[?&](?:productcode|pid|sku|goodsid|itemid)=)");
+    private static final Pattern CATEGORY_URL = Pattern.compile(
+            "(?i)(?:/(?:category|categories|collection|collections|categorylist|search)(?:/|[.?#]|$))");
+    private static final Pattern ARTICLE_URL = Pattern.compile(
+            "(?i)/(?:article|news|story|magazine|blog)(?:/|[.?#]|$)");
+    private static final Pattern JSON_LD_SCRIPT = Pattern.compile(
+            "(?is)<script\\b(?=[^>]*type=[\"']application/ld\\+json[\"'])[^>]*>(.*?)</script>");
+    private static final Pattern JSON_LD_PRODUCT_TYPE = Pattern.compile(
+            "(?i)[\"']@type[\"']\\s*:\\s*(?:\\[\\s*)?[\"']"
+                    + "(?:https?://schema\\.org/)?(?:Product|IndividualProduct)[\"']");
+
     private static final int TIMEOUT = 5000; // 連線與讀取逾時時間
+    private static final Pattern FASHION_ITEM_TERM = Pattern.compile(
+            "(?iu)(?:上衣|襯衫|T恤|短袖|長袖|背心|針織衫|毛衣|裙子?|褲子?|洋裝|連身裙|"
+                    + "外套|大衣|夾克|西裝|牛仔褲|長裙|短裙|短褲|套裝|鞋子?|靴子?|球鞋|"
+                    + "運動鞋|包包|手提包|背包|托特包|帽子?|耳環|項鍊|飾品|皮帶|圍巾|襪子|"
+                    + "內衣|泳衣|ファッションアイテム|スカート|パンツ|ワンピース|ブラウス|"
+                    + "ジャケット|コート|靴|バッグ|帽子|アクセサリー|스커트|바지|원피스|"
+                    + "블라우스|재킷|코트|신발|가방|모자|액세서리|"
+                    + "(?<![a-z0-9])(?:t[- ]?shirts?|shirts?|blouses?|dress(?:es)?|skirt(?:s)?|"
+                    + "trousers?|pants?|jeans?|jackets?|coats?|suits?|sweaters?|knitwear|"
+                    + "cardigans?|hoodies?|shoes?|sneakers?|boots?|bags?|handbags?|backpacks?|"
+                    + "hats?|caps?|earrings?|necklaces?|jewelry|jewellery|accessor(?:y|ies)|"
+                    + "belts?|scarf|scarves|scarfs|socks?|underwear|"
+                    + "swimwear)(?![a-z0-9]))");
+    private static final Pattern FASHION_CONTEXT_TERM = Pattern.compile(
+            "(?iu)(?:穿搭|搭配|配色|色彩搭配|時尚|流行|服裝|服飾|衣著|穿衣|造型|風格|時裝|"
+                    + "ファッション|コーディネート|コーデ|着こなし|スタイリング|服装|洋服|衣装|"
+                    + "패션|코디|스타일|착장|의상|"
+                    + "(?<![a-z0-9])(?:fashion|clothing|apparel|clothes|outfit(?:s)?|styling|"
+                    + "style|wardrobe|wear|trend(?:s)?|look(?:s)?|lookbook|配色|"
+                    + "what\\s+to\\s+wear|how\\s+to\\s+wear)(?![a-z0-9]))");
+    private static final Pattern FASHION_DOMAIN_TERM = Pattern.compile(
+            "(?iu)(?:服裝|服饰|服飾|衣服|衣著|穿搭|ファッション|服装|洋服|衣装|패션|의상|"
+                    + "(?<![a-z0-9])(?:fashion|clothing|apparel|clothes|outfit(?:s)?|wardrobe|wear)"
+                    + "(?![a-z0-9]))");
+    private static final Pattern NON_FASHION_TITLE_TERM = Pattern.compile(
+            "(?iu)(?:床墊|乳膠床墊|床品|床褥|家具|螺絲|螺栓|五金|機械|工具|家電|"
+                    + "マットレス|家具|ネジ|ねじ|機械|"
+                    + "(?<![a-z0-9])(?:mattress|bed\\s+frame|bed\\s+linen|furniture|screw|"
+                    + "bolt|fastener|machinery|hardware|machine\\s+parts)(?![a-z0-9]))");
+    private static final Pattern ACADEMIC_TITLE_TERM = Pattern.compile(
+            "(?iu)(?:論文|學術|研究報告|研究論文|學報|学術|学会|修士論文|博士論文|"
+                    + "(?<![a-z0-9])(?:thesis|dissertation|research\\s+paper|academic\\s+paper)(?![a-z0-9]))");
+    private static final Pattern ERROR_PAGE_TERM = Pattern.compile(
+            "(?iu)(?:\\b404\\s+not\\s+found\\b|\\bpage\\s+not\\s+found\\b|"
+                    + "\\baccess\\s+denied\\b|\\brequest\\s+blocked\\b|"
+                    + "找不到頁面|此商品不存在|頁面不存在|網頁不存在|網站可能遇到問題|网站可能遇到问题)");
+    private static final Pattern FEED_URL = Pattern.compile(
+            "(?i)(?:/(?:rss|feed)(?:/|$)|\\.(?:rss|xml)(?:[?#].*)?$)");
+    private static final Pattern COLOR_KNOWLEDGE_TITLE = Pattern.compile(
+            "(?iu)(?:色彩知識|色彩學|色彩理論|色彩搭配(?:指南|技巧|原理)?|"
+                    + "顏色(?:知識|原理|搭配)|色彩心理|色彩教學|"
+                    + "(?<![a-z0-9])(?:color|colour)\\s+(?:theory|science|psychology)(?![a-z0-9]))");
+    private static final Pattern COLOR_SENTENCE_SEPARATOR = Pattern.compile("[。！？.!?;；\\n]+");
+    private static final Pattern COLOR_VALUE_FIELD = Pattern.compile(
+            "(?i)[\"'](?:color|colour)[\"']\\s*:\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern IMAGE_TAG = Pattern.compile("(?is)<img\\b([^>]*)>");
+    private static final Pattern ANCHOR_TAG = Pattern.compile(
+            "(?is)<a\\b([^>]*)href=[\"']([^\"']+)[\"']([^>]*)>(.*?)</a>");
+
     // 同一次執行內的記憶體暫存（最近 30 頁）：parseToProduct 取 og:image 與 ScrapeRouter 取文字會抓同一頁，避免重複連線
-    private final Map<String, String> pageMemo = Collections.synchronizedMap(
-            new LinkedHashMap<String, String>(16, 0.75f, true) {
+    private final Map<String, FetchResult> pageMemo = Collections.synchronizedMap(
+            new LinkedHashMap<String, FetchResult>(16, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, FetchResult> eldest) {
                     return size() > 30;
                 }
             });
+
+    public static class FetchResult {
+        private final int statusCode;
+        private final String finalUrl;
+        private final String html;
+        private final boolean success;
+
+        public FetchResult(int statusCode, String finalUrl, String html, boolean success) {
+            this.statusCode = statusCode;
+            this.finalUrl = finalUrl != null ? finalUrl : "";
+            this.html = html != null ? html : "";
+            this.success = success;
+        }
+
+        public int getStatusCode() { return statusCode; }
+        public String getFinalUrl() { return finalUrl; }
+        public String getHtml() { return html; }
+        public boolean isSuccess() { return success; }
+    }
+
+    private static final class ProductMetadata {
+        private String jsonLd = "";
+        private String name = "";
+        private String description = "";
+        private String brand = "";
+        private String category = "";
+        private String style = "";
+        private String color = "";
+        private String material = "";
+        private String size = "";
+        private String imageUrl = "";
+        private String price = "";
+        private String openGraphType = "";
+        private String openGraphTitle = "";
+        private String openGraphDescription = "";
+        private String openGraphBrand = "";
+        private String openGraphColor = "";
+        private String openGraphMaterial = "";
+    }
 
 
     
@@ -61,10 +171,32 @@ public class HTMLHandler {
         if (urlStr == null || urlStr.isBlank()) {
             return "";
         }
-        String memo = pageMemo.get(urlStr);
+        FetchResult memo = pageMemo.get(urlStr);
+        if (memo != null) {
+            return memo.getHtml();
+        }
+        FetchResult fetched = fetchPageDirect(urlStr);
+        return fetched.getHtml();
+    }
+
+    public FetchResult fetchPage(String urlStr) {
+        if (urlStr == null || urlStr.isBlank()) {
+            return new FetchResult(0, "", "", false);
+        }
+        FetchResult memo = pageMemo.get(urlStr);
         if (memo != null) {
             return memo;
         }
+        String html = getHTML(urlStr);
+        memo = pageMemo.get(urlStr);
+        if (memo != null) {
+            return memo;
+        }
+        return new FetchResult(html.isBlank() ? 0 : HttpURLConnection.HTTP_OK,
+                urlStr, html, !html.isBlank());
+    }
+
+    private FetchResult fetchPageDirect(String urlStr) {
         try {
             String current = urlStr.trim();
             HttpURLConnection conn = null;
@@ -89,7 +221,7 @@ public class HTMLHandler {
             }
             if (conn == null || status != HttpURLConnection.HTTP_OK) {
                 System.err.println("[HTMLHandler] 連線失敗: " + urlStr + " -> HTTP 狀態碼: " + status);
-                return "";
+                return new FetchResult(status, current, "", false);
             }
 
             byte[] bytes;
@@ -106,12 +238,18 @@ public class HTMLHandler {
             }
             String result = new String(bytes, charset);
             if (!result.isBlank()) {
-                pageMemo.put(urlStr, result);
+                FetchResult fetched = new FetchResult(status, current, result, true);
+                pageMemo.put(urlStr, fetched);
+                if (!current.equals(urlStr)) {
+                    pageMemo.put(current, fetched);
+                }
+                return fetched;
             }
-            return result;
+            return new FetchResult(status, current, result,
+                    !result.isBlank());
         } catch (Exception e) {
             System.err.println("[HTMLHandler] 連線失敗: " + urlStr + " -> " + e.getMessage());
-            return "";
+            return new FetchResult(0, urlStr, "", false);
         }
     }
 
@@ -215,7 +353,8 @@ public class HTMLHandler {
         }
         //過濾無關連結
         String lower = link.toLowerCase();
-        if (isFilteredLink(lower)) {
+        if (ProductUrlPolicy.isDemandwareVariationEndpoint(link)
+                || isFilteredLink(lower)) {
             continue;
         }
         //避免重複連結
@@ -244,7 +383,8 @@ public class HTMLHandler {
 
     //過濾無關連結（例如 CSS、JS、圖片、登入、註冊、購物車、帳號、客服、隱私權政策等）
     protected static boolean isFilteredLink(String lower) {
-        return lower.matches(".*\\.(css|js|jpg|jpeg|png|gif|webp|svg|ico|woff2?|ttf|pdf|zip)(\\?.*)?$")
+        return ProductUrlPolicy.isDemandwareVariationEndpoint(lower)
+            || lower.matches(".*\\.(css|js|jpg|jpeg|png|gif|webp|svg|ico|woff2?|ttf|pdf|zip)(\\?.*)?$")
             || lower.contains("/login") || lower.contains("/sign_in") || lower.contains("/register") || lower.contains("/membership")
             || lower.contains("/cart") || lower.contains("/order") || lower.contains("/wishlist") || lower.contains("/favorite")
             || lower.contains("/account") || lower.contains("/my_account")  || lower.contains("/myaccount") || lower.contains("/member") 
@@ -256,7 +396,8 @@ public class HTMLHandler {
 
     //優先抓取商品頁面連結
     private boolean isProductLikeLink(String lowerUrl) {
-        return lowerUrl.contains("/product/")
+        return !ProductUrlPolicy.isDemandwareVariationEndpoint(lowerUrl)
+                && (lowerUrl.contains("/product/")
                 || lowerUrl.contains("/item/")
                 || lowerUrl.contains("/outfit/")
                 || lowerUrl.contains("productcode=")
@@ -267,7 +408,7 @@ public class HTMLHandler {
                 || lowerUrl.contains("goodsid=")
                 || lowerUrl.contains("itemid=")
                 || lowerUrl.contains("pid=")
-                || lowerUrl.contains("/salepage/");
+                || lowerUrl.contains("/salepage/"));
     }
     
     /**
@@ -459,7 +600,8 @@ public class HTMLHandler {
         );
         Set<String> allCandidates = new LinkedHashSet<>();
         for (String candidate : Keyword.getRegisteredTerms()) {
-            if (!"通路".equals(new Keyword(candidate).getType())) {
+            String type = new Keyword(candidate).getType();
+            if (!"通路".equals(type) && !"品牌".equals(type)) {
                 allCandidates.add(candidate);
             }
         }
@@ -539,30 +681,963 @@ public class HTMLHandler {
         return terms;
     }
 
+    public Article parseToArticle(String url, String title, String tavilySummary) {
+        if (url == null || url.isBlank()
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(url)) return null;
+        FetchResult fetched = fetchPage(url);
+        if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
+            return null;
+        }
+        if (ProductUrlPolicy.isDemandwareVariationEndpoint(fetched.getFinalUrl())) {
+            return null;
+        }
+        String html = fetched.getHtml();
+        PageType pageType = classifyPage(fetched.getFinalUrl(), html);
+        if (pageType != PageType.ARTICLE && pageType != PageType.CATEGORY) {
+            return null;
+        }
+        String pageText = getBody(html.replaceAll("(?is)<head\\b[^>]*>.*?</head>", " "));
+        String body = extractFashionTextBlocks(html, pageText);
+
+        String pageTitle = extractPageTitle(html);
+        if (pageTitle.isBlank()) pageTitle = titleFromFirstSentence(body);
+        if (pageTitle.isBlank()) return null;
+
+        String summary = body != null ? body.replaceAll("\\s+", " ").trim() : "";
+        if (summary.length() > 240) {
+            summary = summary.substring(0, 240).trim();
+        }
+        boolean fashionPage = pageType == PageType.CATEGORY
+                ? isFashionCategoryContent(fetched.getFinalUrl(), pageTitle, body + " " + summary)
+                : isFashionRelatedContent(fetched.getFinalUrl(), pageTitle, body + " " + summary);
+        if (summary.isBlank() || !fashionPage) {
+            return null;
+        }
+
+        Article article = new Article(pageTitle, fetched.getFinalUrl(), summary);
+        article.setSource(hostOf(fetched.getFinalUrl()));
+        article.setImageUrl(extractImageUrl(html, fetched.getFinalUrl()));
+        article.setRelatedType(pageType == PageType.CATEGORY ? "分類頁" : "穿搭文章");
+        return article;
+    }
+
+    public PageType classifyPage(String url, String html) {
+        return classifyPage(url, html, "");
+    }
+
+    private PageType classifyPage(String url, String html, String productApiText) {
+        if (url == null || url.isBlank() || html == null || html.isBlank()
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(url)) {
+            return PageType.INVALID;
+        }
+        String pageText = getBody(html.replaceAll("(?is)<head\\b[^>]*>.*?</head>", " "));
+        String pageTitle = extractPageTitle(html);
+        if (ERROR_PAGE_TERM.matcher(pageTitle + " " + pageText).find()) {
+            return PageType.INVALID;
+        }
+        if (isBrandHomePageUrl(url)) {
+            return PageType.BRAND_HOME;
+        }
+        if (ARTICLE_URL.matcher(url).find() || hasJsonLdType(html, "Article|NewsArticle|BlogPosting")) {
+            return PageType.ARTICLE;
+        }
+        if (isCategoryPageUrl(url) || hasJsonLdType(html, "ItemList|CollectionPage|SearchResultsPage")) {
+            return PageType.CATEGORY;
+        }
+
+        ProductMetadata metadata = extractProductMetadata(html, url);
+        String productTitle = productTitle(html, metadata, productApiText, url);
+        String productEvidence = productEvidenceText(metadata, productTitle, productApiText);
+        boolean explicitProduct = !metadata.jsonLd.isBlank()
+                || "product".equalsIgnoreCase(metadata.openGraphType)
+                || hasProductItemprop(html);
+        boolean productUrl = PRODUCT_DETAIL_URL.matcher(url).find();
+        boolean knownProductApi = productApiText != null && !productApiText.isBlank()
+                && isKnownProductApiUrl(url);
+        boolean productSignal = explicitProduct || knownProductApi
+                || (productUrl && (hasProductDetailMarkup(html)
+                        || (hasFashionItemTerm(productTitle)
+                                && Pattern.compile("(?is)<h1\\b").matcher(html).find())));
+        if (productSignal && !productTitle.isBlank()
+                && isFashionRelatedContent(url, productTitle, productEvidence, explicitProduct || knownProductApi)) {
+            return PageType.PRODUCT;
+        }
+        if (productUrl) return PageType.INVALID;
+        if (!pageTitle.isBlank()
+                && isFashionRelatedContent(url, pageTitle, pageText)) {
+            return PageType.ARTICLE;
+        }
+        if (hasProductLikeLinks(html)
+                && (hasFashionItemTerm(pageTitle) || hasFashionItemTerm(pageText))) {
+            return PageType.CATEGORY;
+        }
+        return PageType.INVALID;
+    }
+
+    public static boolean isBrandHomePageUrl(String url) {
+        if (url == null || url.isBlank()) return false;
+        try {
+            String path = URI.create(url).getPath();
+            if (path == null || path.isBlank() || "/".equals(path)) return true;
+            return path.matches("(?i)^/[a-z]{2}(?:[_-][a-z]{2})?/?$");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    public static boolean isCategoryPageUrl(String url) {
+        return url != null && CATEGORY_URL.matcher(url).find();
+    }
+
+    public static boolean isArticlePageUrl(String url) {
+        return url != null && ARTICLE_URL.matcher(url).find();
+    }
+
+    public boolean isFashionCategoryContent(String url, String title, String content) {
+        String text = (title == null ? "" : title) + " " + (content == null ? "" : content);
+        if (!isFashionRelatedContent(url, title, content)
+                && !hasFashionItemTerm(text)
+                && !containsCategoryKeyword(text)) {
+            return false;
+        }
+        if (isCategoryPageUrl(url)) return true;
+        String normalizedTitle = title == null ? "" : title.toLowerCase(Locale.ROOT);
+        return normalizedTitle.matches(".*(?:分類|類別|系列|collection|catalog|department|商品一覽).*")
+                && (hasFashionItemTerm(text) || containsCategoryKeyword(text));
+    }
+
+    private boolean containsCategoryKeyword(String text) {
+        if (text == null || text.isBlank()) return false;
+        for (String type : List.of("種類", "風格")) {
+            for (String term : TERMS_BY_TYPE.getOrDefault(type, List.of())) {
+                if (countTerm(text, term) > 0) return true;
+            }
+        }
+        return false;
+    }
+
+    public String extractPageTitle(String html) {
+        String title = inferMetaTitle(html);
+        if (!title.isBlank()) {
+            return title;
+        }
+        if (html == null || html.isBlank()) {
+            return "";
+        }
+        Matcher heading = Pattern.compile(
+                "(?is)<h1\\b[^>]*>(.*?)</h1\\s*>").matcher(html);
+        return heading.find() ? getBody(heading.group(1)).trim() : "";
+    }
+
+    private String inferMetaTitle(String html) {
+        if (html == null || html.isBlank()) return "";
+        Matcher ogTitle = Pattern.compile(
+                "<meta[^>]+(?:property=[\"']og:title[\"']|name=[\"']twitter:title[\"'])[^>]+content=[\"']([^\"']+)[\"']",
+                Pattern.CASE_INSENSITIVE).matcher(html);
+        if (ogTitle.find()) return ogTitle.group(1).replace("&amp;", "&").trim();
+        Matcher title = Pattern.compile("<title[^>]*>(.*?)</title>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (title.find()) return title.group(1).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+        return "";
+    }
+
+    private String titleFromFirstSentence(String body) {
+        if (body == null || body.isBlank()) return "";
+        String first = body.trim().split("[。！？.!?\\n]", 2)[0].trim();
+        return first.length() > 120 ? first.substring(0, 120) : first;
+    }
+
+    public String resolveDemandwareProductPageUrl(String url) {
+        if (!ProductUrlPolicy.isDemandwareVariationEndpoint(url)) {
+            return "";
+        }
+        FetchResult fetched = fetchPage(url);
+        if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
+            return "";
+        }
+        return ProductUrlPolicy.resolveDemandwareProductPageUrl(
+                url, fetched.getFinalUrl(), fetched.getHtml());
+    }
+
     /**
      * TODO (組員 D): 輔助方法 - 將爬取到的網址與文字解析並封裝成 Product 物件
      */
     public Product parseToProduct(String url, String gender, String category) {
-        // 依 ScrapeRouter 的四層分流取得文字（GU/Uniqlo JSON、動態網站走 Tavily、一般 HTML、Tavily 保底）
-        String query = ((gender == null ? "" : gender) + " " + (category == null ? "" : category)).trim();
-        String text = getScrapeRouter().fetchContent(url, query);
-        if (text == null) text = "";
+        FetchResult fetched = fetchPage(url);
+        if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
+            return null;
+        }
+        String pageUrl = fetched.getFinalUrl().isBlank() ? url : fetched.getFinalUrl();
+        if (ProductUrlPolicy.isDemandwareVariationEndpoint(url)
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(pageUrl)) {
+            String variationUrl = ProductUrlPolicy.isDemandwareVariationEndpoint(pageUrl)
+                    ? pageUrl : url;
+            String productPageUrl = ProductUrlPolicy.resolveDemandwareProductPageUrl(
+                    variationUrl, fetched.getFinalUrl(), fetched.getHtml());
+            if (productPageUrl.isBlank()) {
+                return null;
+            }
+            if (!productPageUrl.equals(pageUrl)) {
+                fetched = fetchPage(productPageUrl);
+                if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
+                    return null;
+                }
+                pageUrl = fetched.getFinalUrl().isBlank()
+                        ? productPageUrl : fetched.getFinalUrl();
+            }
+            if (ProductUrlPolicy.isDemandwareVariationEndpoint(pageUrl)) {
+                return null;
+            }
+        }
+        String html = fetched.getHtml();
+        String apiText = isKnownProductApiUrl(pageUrl)
+                ? getScrapeRouter().fetchPageContent(pageUrl) : "";
+        ProductMetadata metadata = extractProductMetadata(html, pageUrl);
+        if (classifyPage(pageUrl, html, apiText) != PageType.PRODUCT) {
+            return null;
+        }
 
-        String host = hostOf(url);
-        String finalGender = (gender == null || gender.isBlank()) ? inferGender(url, text) : gender;
-
-        Product product = new Product(url, finalGender, category);
-        product.setDescription(text);
+        String host = hostOf(pageUrl);
+        String title = productTitle(html, metadata, apiText, pageUrl);
+        if (title.isBlank()) {
+            return null;
+        }
+        String description = metadata.description;
+        if (description.isBlank() && !apiText.isBlank()) {
+            description = apiText;
+        }
+        String imageUrl = firstNonBlank(metadata.imageUrl,
+                extractImageUrl(html, pageUrl));
+        String imageAlt = extractProductImageAlt(html, imageUrl, pageUrl);
+        String productText = productEvidenceText(metadata, title, apiText)
+                + " " + imageAlt;
+        String finalGender = (gender == null || gender.isBlank())
+                ? inferGender(pageUrl, productText) : gender;
+        String verifiedUrl = pageUrl;
+        Product product = new Product(verifiedUrl, finalGender, category);
+        product.setTitle(title);
+        product.setDescription(description);
+        product.setEvidenceVerified(true);
         product.setSource(host);
-        product.setBrand(inferBrand(host, text));
-        String image = getScrapeRouter().knownImageUrl(url); // So-nice：列表階段已有圖片（商品頁是 JS 載入）
-        product.setImageUrl(image != null ? image : extractImageUrl(getHTML(url), url));
-        product.setSubCategory(inferSubCategory(text, category));
-        product.setStyles(findTerms("風格", text));
-        product.setColor(findTerms("顏色", text));
-        product.setMaterial(findTerms("材質", text));
-        product.setSize(findSizes(text));
+        product.setBrand(firstNonBlank(metadata.brand, metadata.openGraphBrand,
+                inferBrand(host, productText)));
+        String knownImage = getScrapeRouter().knownImageUrl(pageUrl);
+        product.setImageUrl(firstNonBlank(knownImage, imageUrl));
+        String structuredSubCategory = findTerms("種類", metadata.category).stream()
+                .findFirst().orElse("");
+        product.setSubCategory(firstNonBlank(structuredSubCategory,
+                inferSubCategory(productText, category)));
+        product.setStyles(findProductTerms(metadata.style, productText, "風格"));
+        product.setColor(findProductTerms(
+                firstNonBlank(metadata.color, metadata.openGraphColor), productText, "顏色"));
+        product.setMaterial(findProductTerms(
+                firstNonBlank(metadata.material, metadata.openGraphMaterial),
+                productText, "材質"));
+        product.setSize(findProductTerms(metadata.size, productText, "尺寸"));
+        String priceValue = metadata.price;
+        if (priceValue.isBlank()) {
+            priceValue = firstNonBlank(
+                    extractMetaValue(html, "property", "product:price:amount"),
+                    extractItempropValue(html, "price"));
+        }
+        if (!priceValue.isBlank()) {
+            try {
+                product.setPrice(Integer.parseInt(priceValue.replaceAll("[^0-9]", "")));
+            } catch (NumberFormatException e) {
+                System.err.println("[HTMLHandler] Invalid product price for " + pageUrl
+                        + ": " + priceValue);
+            }
+        }
         return product;
+    }
+
+    private ProductMetadata extractProductMetadata(String html, String pageUrl) {
+        ProductMetadata metadata = new ProductMetadata();
+        metadata.jsonLd = extractJsonLdProductObject(html);
+        metadata.name = cleanProductValue(jsonPropertyValue(metadata.jsonLd, "name"));
+        metadata.description =
+                cleanProductValue(firstNonBlank(
+                        jsonPropertyValue(metadata.jsonLd, "description"),
+                        extractItempropValue(html, "description")));
+        String brandValue = jsonPropertyValue(metadata.jsonLd, "brand");
+        metadata.brand = cleanProductValue(firstNonBlank(
+                brandValue.startsWith("{")
+                        ? jsonPropertyValue(brandValue, "name") : brandValue,
+                extractItempropValue(html, "brand")));
+        metadata.category = cleanProductValue(firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "category"),
+                extractItempropValue(html, "category")));
+        metadata.style = cleanProductValue(firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "style"),
+                jsonPropertyValue(metadata.jsonLd, "pattern"),
+                extractItempropValue(html, "style")));
+        metadata.color = cleanProductValue(firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "color"),
+                extractMetaValue(html, "property", "product:color"),
+                extractItempropValue(html, "color")));
+        metadata.material = cleanProductValue(firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "material"),
+                extractMetaValue(html, "property", "product:material"),
+                extractItempropValue(html, "material")));
+        metadata.size = cleanProductValue(firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "size"),
+                extractItempropValue(html, "size")));
+        String image = firstNonBlank(
+                jsonPropertyValue(metadata.jsonLd, "image"),
+                extractMetaValue(html, "property", "og:image"),
+                extractItempropValue(html, "image"));
+        metadata.imageUrl = resolveUrl(image, pageUrl);
+        metadata.price = firstNonBlank(
+                jsonPropertyValue(jsonPropertyValue(metadata.jsonLd, "offers"), "price"),
+                jsonPropertyValue(metadata.jsonLd, "price"));
+        metadata.openGraphType = extractMetaValue(html, "property", "og:type");
+        metadata.openGraphTitle = cleanProductValue(
+                extractMetaValue(html, "property", "og:title"));
+        metadata.openGraphDescription = cleanProductValue(
+                extractMetaValue(html, "property", "og:description"));
+        metadata.openGraphBrand = cleanProductValue(
+                extractMetaValue(html, "property", "product:brand"));
+        metadata.openGraphColor = cleanProductValue(
+                extractMetaValue(html, "property", "product:color"));
+        metadata.openGraphMaterial = cleanProductValue(
+                extractMetaValue(html, "property", "product:material"));
+        if (metadata.description.isBlank()
+                && ("product".equalsIgnoreCase(metadata.openGraphType)
+                        || !metadata.jsonLd.isBlank())) {
+            metadata.description = metadata.openGraphDescription;
+        }
+        return metadata;
+    }
+
+    private String extractJsonLdProductObject(String html) {
+        if (html == null || html.isBlank()) return "";
+        Matcher scripts = JSON_LD_SCRIPT.matcher(html);
+        while (scripts.find()) {
+            String json = scripts.group(1);
+            Matcher productType = JSON_LD_PRODUCT_TYPE.matcher(json);
+            if (!productType.find()) continue;
+            int objectStart = findJsonObjectStart(json, productType.start());
+            if (objectStart < 0) continue;
+            int objectEnd = findJsonObjectEnd(json, objectStart);
+            if (objectEnd > objectStart) {
+                return json.substring(objectStart, objectEnd);
+            }
+        }
+        return "";
+    }
+
+    private int findJsonObjectStart(String json, int beforeIndex) {
+        List<Integer> starts = new ArrayList<>();
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < beforeIndex && i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (current == '\\') escaped = true;
+                else if (current == '"') inString = false;
+            } else if (current == '"') {
+                inString = true;
+            } else if (current == '{') {
+                starts.add(i);
+            } else if (current == '}' && !starts.isEmpty()) {
+                starts.remove(starts.size() - 1);
+            }
+        }
+        return starts.isEmpty() ? -1 : starts.get(starts.size() - 1);
+    }
+
+    private int findJsonObjectEnd(String json, int objectStart) {
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = objectStart; i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (current == '\\') escaped = true;
+                else if (current == '"') inString = false;
+            } else if (current == '"') {
+                inString = true;
+            } else if (current == '{') {
+                depth++;
+            } else if (current == '}' && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    private String jsonPropertyValue(String json, String property) {
+        if (json == null || json.isBlank() || property == null) return "";
+        int depth = 0;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < json.length(); i++) {
+            char current = json.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                    continue;
+                }
+                if (current == '\\') {
+                    escaped = true;
+                    continue;
+                }
+                if (current != '"') continue;
+                inString = false;
+                int stringEnd = i + 1;
+                String key = decodeJsonString(json.substring(
+                        findJsonStringStart(json, i), stringEnd));
+                int valueStart = skipWhitespace(json, stringEnd);
+                if (depth == 1 && valueStart < json.length()
+                        && json.charAt(valueStart) == ':'
+                        && property.equals(key)) {
+                    return readJsonValue(json, skipWhitespace(json, valueStart + 1));
+                }
+                i = stringEnd - 1;
+                continue;
+            }
+            if (current == '"') {
+                inString = true;
+            } else if (current == '{' || current == '[') {
+                depth++;
+            } else if ((current == '}' || current == ']') && depth > 0) {
+                depth--;
+            }
+        }
+        return "";
+    }
+
+    private int skipWhitespace(String value, int start) {
+        int position = start;
+        while (position < value.length() && Character.isWhitespace(value.charAt(position))) {
+            position++;
+        }
+        return position;
+    }
+
+    private int findJsonStringStart(String json, int stringEndQuote) {
+        int start = stringEndQuote - 1;
+        while (start >= 0) {
+            if (json.charAt(start) == '"' && (start == 0 || json.charAt(start - 1) != '\\')) {
+                return start;
+            }
+            start--;
+        }
+        return stringEndQuote;
+    }
+
+    private String readJsonValue(String json, int start) {
+        if (start >= json.length()) return "";
+        if (json.charAt(start) == '"') {
+            boolean escaped = false;
+            for (int i = start + 1; i < json.length(); i++) {
+                char current = json.charAt(i);
+                if (escaped) escaped = false;
+                else if (current == '\\') escaped = true;
+                else if (current == '"') {
+                    return decodeJsonString(json.substring(start, i + 1));
+                }
+            }
+            return "";
+        }
+        if (json.charAt(start) == '{' || json.charAt(start) == '[') {
+            char opening = json.charAt(start);
+            char closing = opening == '{' ? '}' : ']';
+            int depth = 0;
+            boolean inString = false;
+            boolean escaped = false;
+            for (int i = start; i < json.length(); i++) {
+                char current = json.charAt(i);
+                if (inString) {
+                    if (escaped) escaped = false;
+                    else if (current == '\\') escaped = true;
+                    else if (current == '"') inString = false;
+                } else if (current == '"') {
+                    inString = true;
+                } else if (current == opening) {
+                    depth++;
+                } else if (current == closing && --depth == 0) {
+                    return json.substring(start, i + 1);
+                }
+            }
+            return "";
+        }
+        int end = start;
+        while (end < json.length() && json.charAt(end) != ','
+                && json.charAt(end) != '}' && json.charAt(end) != ']') {
+            end++;
+        }
+        return json.substring(start, end).trim();
+    }
+
+    private String decodeJsonString(String value) {
+        if (value == null || value.length() < 2) return value == null ? "" : value;
+        StringBuilder decoded = new StringBuilder();
+        for (int i = 1; i < value.length() - 1; i++) {
+            char current = value.charAt(i);
+            if (current != '\\' || i + 1 >= value.length() - 1) {
+                decoded.append(current);
+                continue;
+            }
+            char escaped = value.charAt(++i);
+            switch (escaped) {
+                case '"': decoded.append('"'); break;
+                case '\\': decoded.append('\\'); break;
+                case '/': decoded.append('/'); break;
+                case 'b': decoded.append('\b'); break;
+                case 'f': decoded.append('\f'); break;
+                case 'n': decoded.append(' '); break;
+                case 'r': decoded.append(' '); break;
+                case 't': decoded.append(' '); break;
+                case 'u':
+                    if (i + 4 < value.length()) {
+                        try {
+                            decoded.append((char) Integer.parseInt(
+                                    value.substring(i + 1, i + 5), 16));
+                            i += 4;
+                        } catch (NumberFormatException e) {
+                            decoded.append('u');
+                        }
+                    }
+                    break;
+                default: decoded.append(escaped);
+            }
+        }
+        return decoded.toString();
+    }
+
+    private String extractMetaValue(String html, String attribute, String expectedValue) {
+        if (html == null || html.isBlank()) return "";
+        Matcher metas = Pattern.compile("(?is)<meta\\b([^>]*)>").matcher(html);
+        while (metas.find()) {
+            String attributes = metas.group(1);
+            if (expectedValue.equalsIgnoreCase(attributeValue(attributes, attribute))) {
+                String content = attributeValue(attributes, "content");
+                if (!content.isBlank()) return content;
+            }
+        }
+        return "";
+    }
+
+    private String productTitle(
+            String html, ProductMetadata metadata, String apiText, String url) {
+        String title = firstNonBlank(metadata.name,
+                "product".equalsIgnoreCase(metadata.openGraphType)
+                        ? metadata.openGraphTitle : "");
+        if (!title.isBlank()) return title;
+        Matcher heading = Pattern.compile(
+                "(?is)<h1\\b[^>]*>(.*?)</h1\\s*>").matcher(html);
+        if (heading.find()) {
+            title = cleanProductValue(getBody(heading.group(1)));
+            if (!title.isBlank()) return title;
+        }
+        if (hasProductItemprop(html)) {
+            title = cleanProductValue(extractItempropValue(html, "name"));
+            if (!title.isBlank()) return title;
+        }
+        if (isKnownProductApiUrl(url) && apiText != null && !apiText.isBlank()) {
+            return titleFromFirstSentence(apiText);
+        }
+        if (PRODUCT_DETAIL_URL.matcher(url).find()) {
+            return metadata.openGraphTitle;
+        }
+        return "";
+    }
+
+    private String extractItempropValue(String html, String property) {
+        if (html == null || property == null) return "";
+        Matcher elements = Pattern.compile(
+                "(?is)<([a-z][a-z0-9]*)\\b([^>]*\\bitemprop=[\"']"
+                        + Pattern.quote(property) + "[\"'][^>]*)>(.*?)</\\1\\s*>")
+                .matcher(html);
+        if (elements.find()) {
+            String content = attributeValue(elements.group(2), "content");
+            return content.isBlank() ? getBody(elements.group(3)) : content;
+        }
+        return extractMetaValue(html, "itemprop", property);
+    }
+
+    private boolean hasProductItemprop(String html) {
+        return html != null && Pattern.compile(
+                "(?is)\\bitemtype=[\"'][^\"']*schema\\.org/Product[\"']")
+                .matcher(html).find();
+    }
+
+    private boolean hasProductDetailMarkup(String html) {
+        return hasProductItemprop(html)
+                || !extractMetaValue(html, "property", "product:price:amount").isBlank()
+                || !extractMetaValue(html, "itemprop", "price").isBlank()
+                || "product".equalsIgnoreCase(
+                        extractMetaValue(html, "property", "og:type"));
+    }
+
+    private boolean hasJsonLdType(String html, String typePattern) {
+        if (html == null || html.isBlank()) return false;
+        Pattern type = Pattern.compile(
+                "(?i)[\"']@type[\"']\\s*:\\s*(?:\\[\\s*)?[\"']"
+                        + "(?:https?://schema\\.org/)?" + typePattern + "[\"']");
+        Matcher scripts = JSON_LD_SCRIPT.matcher(html);
+        while (scripts.find()) {
+            if (type.matcher(scripts.group(1)).find()) return true;
+        }
+        return false;
+    }
+
+    private boolean hasProductLikeLinks(String html) {
+        if (html == null || html.isBlank()) return false;
+        Matcher anchors = ANCHOR_TAG.matcher(html);
+        while (anchors.find()) {
+            if (PRODUCT_DETAIL_URL.matcher(anchors.group(2)).find()) return true;
+        }
+        return false;
+    }
+
+    private boolean isKnownProductApiUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        return (lower.contains("uniqlo.com") || lower.contains("gu-global.com"))
+                && lower.contains("productcode=");
+    }
+
+    private String productEvidenceText(
+            ProductMetadata metadata, String title, String productApiText) {
+        return String.join(" ",
+                title == null ? "" : title,
+                metadata.description,
+                metadata.brand,
+                metadata.category,
+                metadata.style,
+                metadata.color,
+                metadata.material,
+                metadata.size,
+                productApiText == null ? "" : productApiText).trim();
+    }
+
+    private List<String> findProductTerms(
+            String explicitValue, String productText, String type) {
+        LinkedHashSet<String> terms = new LinkedHashSet<>();
+        terms.addAll(findTerms(type, productText));
+        terms.addAll(findTerms(type, explicitValue));
+        return new ArrayList<>(terms);
+    }
+
+    private String extractProductImageAlt(String html, String productImageUrl, String pageUrl) {
+        if (html == null || html.isBlank()) return "";
+        Matcher images = IMAGE_TAG.matcher(html);
+        String onlyImageAlt = "";
+        int imageCount = 0;
+        while (images.find()) {
+            imageCount++;
+            String attributes = images.group(1);
+            String alt = cleanProductValue(firstNonBlank(
+                    attributeValue(attributes, "alt"),
+                    attributeValue(attributes, "title")));
+            if (alt.isBlank()) continue;
+            onlyImageAlt = alt;
+            String src = resolveUrl(firstNonBlank(
+                    attributeValue(attributes, "src"),
+                    attributeValue(attributes, "data-src")), pageUrl);
+            String itemprop = attributeValue(attributes, "itemprop");
+            String imageClass = attributeValue(attributes, "class")
+                    .toLowerCase(Locale.ROOT);
+            if ((!productImageUrl.isBlank() && productImageUrl.equals(src))
+                    || "image".equalsIgnoreCase(itemprop)
+                    || imageClass.matches(
+                            ".*(?:product[-_ ]?(?:image|photo|gallery)|main[-_ ]?image|pdp[-_ ]?image).*")) {
+                return alt;
+            }
+        }
+        return imageCount == 1 ? onlyImageAlt : "";
+    }
+
+    private String resolveUrl(String value, String baseUrl) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            return URI.create(baseUrl).resolve(value.trim()).toString();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    private String cleanProductValue(String value) {
+        return value == null ? "" : getBody(value).replaceAll("\\s+", " ").trim();
+    }
+
+    private String firstNonBlank(String... values) {
+        if (values == null) return "";
+        for (String value : values) {
+            if (value != null && !value.isBlank()) return value.trim();
+        }
+        return "";
+    }
+
+    public boolean isFashionRelatedContent(String url, String title, String content) {
+        return isFashionRelatedContent(url, title, content, false);
+    }
+
+    public boolean isColorRelevantContent(
+            String url, String title, String content, String requestedColor) {
+        if (requestedColor == null || requestedColor.isBlank()) {
+            return false;
+        }
+        FetchResult fetched = fetchPage(url);
+        if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
+            return false;
+        }
+        String pageUrl = fetched.getFinalUrl();
+        String html = fetched.getHtml();
+        String pageBody = getBody(html.replaceAll("(?is)<head\\b[^>]*>.*?</head>", " "));
+        String pageText = extractFashionTextBlocks(html, pageBody);
+        String pageTitle = extractPageTitle(html);
+        if (pageTitle.isBlank()) pageTitle = titleFromFirstSentence(pageText);
+        if (pageTitle.isBlank() || pageText.isBlank()
+                || !isFashionRelatedContent(pageUrl, pageTitle, pageText)) {
+            return false;
+        }
+
+        if (isHomeOrCategoryUrl(pageUrl)) {
+            return hasColorFashionProductCard(html, requestedColor);
+        }
+        if (containsColor(pageTitle, requestedColor)
+                && hasFashionItemTerm(pageTitle)) {
+            return true;
+        }
+        if (hasColorFashionImageAlt(html, requestedColor)
+                || hasStructuredProductColor(html, requestedColor)) {
+            return true;
+        }
+        if (COLOR_KNOWLEDGE_TITLE.matcher(pageTitle).find()
+                && !hasFashionItemTerm(pageTitle)
+                && !hasColorFashionSentence(pageText, requestedColor)) {
+            return false;
+        }
+        return hasColorFashionSentence(pageText, requestedColor);
+    }
+
+    public boolean isColorRelevantProduct(String url, Product product, String requestedColor) {
+        if (product == null || requestedColor == null || requestedColor.isBlank()) {
+            return false;
+        }
+        for (String color : product.getColor()) {
+            if (color != null && Keyword.colorMatchScore(requestedColor, color) > 0) {
+                return true;
+            }
+        }
+        String productText = (product.getTitle() == null ? "" : product.getTitle())
+                + " " + (product.getDescription() == null ? "" : product.getDescription());
+        return hasColorFashionSentence(productText, requestedColor);
+    }
+
+    public boolean hasFashionItemTerm(String text) {
+        return text != null && FASHION_ITEM_TERM.matcher(text).find();
+    }
+
+    private boolean isFashionRelatedContent(
+            String url, String title, String content, boolean structuredProduct) {
+        if (title == null || title.isBlank() || content == null || content.isBlank()) {
+            return false;
+        }
+        String normalizedUrl = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        if (FEED_URL.matcher(normalizedUrl).find()) {
+            return false;
+        }
+
+        String normalizedTitle = Normalizer.normalize(title, Normalizer.Form.NFKC);
+        String normalizedContent = Normalizer.normalize(content, Normalizer.Form.NFKC);
+        String combinedText = normalizedTitle + " " + normalizedContent;
+        if (ERROR_PAGE_TERM.matcher(combinedText).find()) {
+            return false;
+        }
+
+        boolean titleHasItem = FASHION_ITEM_TERM.matcher(normalizedTitle).find();
+        boolean contentHasItem = FASHION_ITEM_TERM.matcher(normalizedContent).find();
+        boolean titleHasContext = FASHION_CONTEXT_TERM.matcher(normalizedTitle).find();
+        boolean contentHasContext = FASHION_CONTEXT_TERM.matcher(normalizedContent).find();
+        boolean categoryPage = normalizedUrl.matches(
+                ".*\\/(?:category|categories|collection|collections)(?:\\/|\\?|#|$).*");
+
+        if (ACADEMIC_TITLE_TERM.matcher(normalizedTitle).find() && !titleHasItem) {
+            return false;
+        }
+        if (NON_FASHION_TITLE_TERM.matcher(normalizedTitle).find()
+                && !titleHasItem) {
+            return false;
+        }
+
+        if (!titleHasItem && !contentHasItem) {
+            boolean titleHasFashionDomain =
+                    FASHION_DOMAIN_TERM.matcher(normalizedTitle).find();
+            boolean contentHasFashionDomain =
+                    FASHION_DOMAIN_TERM.matcher(normalizedContent).find();
+            return structuredProduct
+                    ? titleHasFashionDomain || contentHasFashionDomain
+                    : titleHasFashionDomain && contentHasFashionDomain;
+        }
+        if (structuredProduct && (titleHasItem || contentHasItem)) {
+            return true;
+        }
+        if (categoryPage && contentHasItem) {
+            return true;
+        }
+        if (titleHasContext && contentHasItem) {
+            return true;
+        }
+        if (titleHasItem && (contentHasItem || contentHasContext)) {
+            return true;
+        }
+        return contentHasItem && contentHasContext;
+    }
+
+    private boolean hasColorFashionSentence(String text, String requestedColor) {
+        for (String sentence : COLOR_SENTENCE_SEPARATOR.split(text)) {
+            if (containsColor(sentence, requestedColor)
+                    && hasFashionItemTerm(sentence)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String extractFashionTextBlocks(String html, String fallbackBody) {
+        if (html == null || html.isBlank()) return fallbackBody;
+        StringBuilder text = new StringBuilder();
+        Matcher blocks = Pattern.compile(
+                "(?is)<(p|li|h[1-6]|figcaption|caption|blockquote)\\b[^>]*>(.*?)</\\1\\s*>")
+                .matcher(html);
+        while (blocks.find()) {
+            String block = getBody(blocks.group(2)).trim();
+            if (!block.isEmpty()) text.append(block).append(". ");
+        }
+        if (text.length() > 0) return text.toString();
+        return fallbackBody;
+    }
+
+    private boolean containsColor(String text, String requestedColor) {
+        if (text == null || text.isBlank()) return false;
+        for (String term : Keyword.getRegisteredTerms()) {
+            Keyword candidate = new Keyword(term);
+            if ("顏色".equals(candidate.getType())
+                    && Keyword.colorMatchScore(requestedColor, term) > 0
+                    && containsTerm(text, term)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsTerm(String text, String term) {
+        if (term.chars().allMatch(character -> character < 128)) {
+            return Pattern.compile(
+                    "(?i)(?<![A-Za-z0-9])" + Pattern.quote(term) + "(?![A-Za-z0-9])")
+                    .matcher(text).find();
+        }
+        return text.toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT));
+    }
+
+    private boolean hasColorFashionImageAlt(String html, String requestedColor) {
+        if (html == null || html.isBlank()) return false;
+        Matcher image = IMAGE_TAG.matcher(html);
+        while (image.find()) {
+            String attributes = image.group(1);
+            String alt = attributeValue(attributes, "alt");
+            if (alt.isBlank()) alt = attributeValue(attributes, "title");
+            if (containsColor(alt, requestedColor)
+                    && hasFashionItemTerm(alt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasStructuredProductColor(String html, String requestedColor) {
+        if (html == null || html.isBlank()) return false;
+        Matcher scripts = Pattern.compile(
+                "(?is)<script\\b[^>]*type=[\"']application/ld\\+json[\"'][^>]*>(.*?)</script>")
+                .matcher(html);
+        while (scripts.find()) {
+            String json = scripts.group(1);
+            if (!Pattern.compile(
+                    "(?i)[\"']@type[\"']\\s*:\\s*[\"'](?:Product|IndividualProduct)[\"']")
+                    .matcher(json).find()) {
+                continue;
+            }
+            Matcher color = COLOR_VALUE_FIELD.matcher(json);
+            while (color.find()) {
+                if (containsColor(color.group(1), requestedColor)) return true;
+            }
+        }
+        Matcher meta = Pattern.compile(
+                "(?is)<meta\\b(?=[^>]*(?:itemprop|property|name)=[\"'](?:color|colour|product:color)[\"'])"
+                        + "(?=[^>]*content=[\"']([^\"']+)[\"'])[^>]*>")
+                .matcher(html);
+        while (meta.find()) {
+            if (containsColor(meta.group(1), requestedColor)) return true;
+        }
+        return false;
+    }
+
+    private boolean hasColorFashionProductCard(String html, String requestedColor) {
+        if (html == null || html.isBlank()) return false;
+        Matcher anchor = ANCHOR_TAG.matcher(html);
+        while (anchor.find()) {
+            String href = anchor.group(2);
+            if (!Pattern.compile(
+                    "(?i)(?:/products?/|/items?/|/pdp/|/goodsdetail/|item\\.htm|productcode=|sku=)")
+                    .matcher(href).find()) {
+                continue;
+            }
+            String card = getBody(anchor.group(4));
+            Matcher image = IMAGE_TAG.matcher(anchor.group(4));
+            StringBuilder evidence = new StringBuilder(card);
+            while (image.find()) {
+                evidence.append(' ').append(attributeValue(image.group(1), "alt"))
+                        .append(' ').append(attributeValue(image.group(1), "title"));
+            }
+            String cardText = evidence.toString();
+            if (containsColor(cardText, requestedColor)
+                    && FASHION_ITEM_TERM.matcher(cardText).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String attributeValue(String attributes, String name) {
+        if (attributes == null) return "";
+        Matcher value = Pattern.compile(
+                "(?i)(?:^|\\s)" + Pattern.quote(name) + "\\s*=\\s*[\"']([^\"']*)[\"']")
+                .matcher(attributes);
+        return value.find() ? value.group(1) : "";
+    }
+
+    private boolean isHomeOrCategoryUrl(String url) {
+        return isBrandHomePageUrl(url) || isCategoryPageUrl(url);
+    }
+
+    private String inferProductTitle(String html, String text) {
+        if (html != null) {
+            Matcher ogTitle = Pattern.compile(
+                    "<meta[^>]+(?:property=[\"']og:title[\"']|name=[\"']twitter:title[\"'])[^>]+content=[\"']([^\"']+)[\"']",
+                    Pattern.CASE_INSENSITIVE).matcher(html);
+            if (ogTitle.find()) {
+                String title = ogTitle.group(1).replace("&amp;", "&").trim();
+                if (!title.isBlank()) return title;
+            }
+            Matcher title = Pattern.compile("<title[^>]*>(.*?)</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)
+                    .matcher(html);
+            if (title.find()) {
+                String pageTitle = title.group(1).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim();
+                if (!pageTitle.isBlank()) return pageTitle;
+            }
+        }
+        if (text != null) {
+            String first = text.trim().split("[。！？.!?\\n]", 2)[0].trim();
+            if (first.length() > 100) first = first.substring(0, 100);
+            return first;
+        }
+        return "";
     }
 
     // ===== parseToProduct 的欄位推斷 =====

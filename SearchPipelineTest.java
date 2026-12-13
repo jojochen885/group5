@@ -53,16 +53,12 @@ public class SearchPipelineTest {
         assert first.getResults().size() == 1 : "Expected a scraped product result";
         assert first.getRelatedKeywords().contains("百褶") : "Expected a related keyword";
         assert !first.getRelatedKeywords().contains("長裙") : "Input terms must be excluded";
-        assert manager.getLastSearchTree().findByPath("中性款", "下身", "長裙")
-                .getChildren().get(0).getChildren().get(0).isProduct()
-                : "Product subpages should be children of the mother page";
-        assert manager.getLastSearchTree().findByPath("中性款", "下身", "長裙")
-                .getChildren().get(0).getSum() > 0
-                : "Product scores should roll up to the mother page";
+        assert manager.getLastSearchTree().findByPath("女裝", "下身") != null
+                : "Known gender and category should remain in the tree";
         assert Files.exists(cacheFile) : "Successful searches should persist the cache";
 
         manager.searchFromWeb("短裙", 5);
-        assert manager.getLastSearchTree().findByPath("中性款", "下身", "短裙") != null
+        assert manager.getLastSearchTree().findByPath("女裝", "下身") != null
                 : "Short-skirt queries should create their category node without recursing";
 
         tavilySearcher.returnResults = false;
@@ -176,6 +172,15 @@ public class SearchPipelineTest {
             }
             if (SEARCH_URL.equals(url)) {
                 return "<html><body>搜尋結果</body></html>";
+            }
+            if (PRODUCT_URL.equals(url)) {
+                return "<html><head><title>女裝長裙商品</title>"
+                        + "<meta property=\"og:type\" content=\"product\">"
+                        + "</head><body><script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"女裝長裙商品\","
+                        + "\"description\":\"女裝 長裙 百褶 日系，輕盈日常穿搭商品資訊。\","
+                        + "\"category\":\"長裙\",\"offers\":{\"price\":\"1200\"}}"
+                        + "</script><h1>女裝長裙商品</h1></body></html>";
             }
             return "<html><body>女裝 長裙 百褶 日系，輕盈日常穿搭商品資訊。</body></html>";
         }

@@ -1,6 +1,7 @@
 package controller;
 
 import model.Keyword;
+import model.Article;
 import model.Product;
 import tree.ClothingItem;
 import java.io.IOException;
@@ -16,7 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 public class SearchCacheStore {
-    private static final String HEADER = "WEAR-FINDER-CACHE\t1";
+    private static final String HEADER_V1 = "WEAR-FINDER-CACHE\t1";
+    private static final String HEADER_V2 = "WEAR-FINDER-CACHE\t2";
     private static final char LIST_SEPARATOR = '\u001f';
 
     private final Path file;
@@ -36,11 +38,13 @@ public class SearchCacheStore {
 
         try {
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-            if (lines.isEmpty() || !HEADER.equals(lines.get(0))) {
+            if (lines.isEmpty()
+                    || (!HEADER_V1.equals(lines.get(0))
+                            && !HEADER_V2.equals(lines.get(0)))) {
                 System.err.println("[SearchCacheStore] Unsupported or empty cache file: " + file);
                 return cache;
             }
-            parseLines(lines, cache);
+            parseLines(lines, cache, HEADER_V2.equals(lines.get(0)));
         } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println("[SearchCacheStore] Could not load cache " + file + ": " + e.getMessage());
             cache.clear();
@@ -48,10 +52,12 @@ public class SearchCacheStore {
         return cache;
     }
 
-    private void parseLines(List<String> lines, Map<String, SearchResponse> cache) {
+    private void parseLines(
+            List<String> lines, Map<String, SearchResponse> cache, boolean hasEvidenceFlag) {
         String key = null;
         List<String> relatedKeywords = null;
         List<ClothingItem> results = null;
+        List<Article> articles = null;
         ClothingItem currentItem = null;
         Product currentProduct = null;
 
@@ -66,11 +72,21 @@ public class SearchCacheStore {
                     key = decode(fields[1]);
                     relatedKeywords = new ArrayList<>();
                     results = new ArrayList<>();
+                    articles = new ArrayList<>();
                     break;
                 case "R":
                     requireEntry(key, relatedKeywords, lineNumber);
                     requireFieldCount(fields, 2);
                     relatedKeywords.add(decode(fields[1]));
+                    break;
+                case "A":
+                    requireEntry(key, articles, lineNumber);
+                    requireFieldCount(fields, 7);
+                    Article article = new Article(decode(fields[1]), decode(fields[2]), decode(fields[3]));
+                    article.setSource(decode(fields[4]));
+                    article.setImageUrl(decode(fields[5]));
+                    article.setRelatedType(decode(fields[6]));
+                    articles.add(article);
                     break;
                 case "I":
                     requireEntry(key, results, lineNumber);
@@ -85,7 +101,7 @@ public class SearchCacheStore {
                     currentProduct = null;
                     break;
                 case "D":
-                    requireFieldCount(fields, 15);
+                    requireFieldCount(fields, hasEvidenceFlag ? 16 : 15);
                     if (currentItem == null || currentProduct != null) {
                         throw invalidRecord(lineNumber);
                     }
@@ -102,6 +118,8 @@ public class SearchCacheStore {
                     currentProduct.setMaterial(decodeList(fields[12]));
                     currentProduct.setSize(decodeList(fields[13]));
                     currentProduct.setDescription(decode(fields[14]));
+                    currentProduct.setEvidenceVerified(
+                            hasEvidenceFlag && parseBoolean(fields[15]));
                     currentItem.setProduct(currentProduct);
                     break;
                 case "K":
@@ -124,13 +142,15 @@ public class SearchCacheStore {
                     break;
                 case "Z":
                     requireFieldCount(fields, 1);
-                    if (key == null || currentItem != null || relatedKeywords == null || results == null) {
+                    if (key == null || currentItem != null
+                            || relatedKeywords == null || results == null || articles == null) {
                         throw invalidRecord(lineNumber);
                     }
-                    cache.put(key, new SearchResponse(results, relatedKeywords, false));
+                    cache.put(key, new SearchResponse(results, relatedKeywords, articles, false));
                     key = null;
                     relatedKeywords = null;
                     results = null;
+                    articles = null;
                     break;
                 default:
                     throw invalidRecord(lineNumber);
@@ -176,7 +196,7 @@ public class SearchCacheStore {
             Files.createDirectories(directory);
             temporaryFile = Files.createTempFile(directory, "search-cache-", ".tmp");
             List<String> lines = new ArrayList<>();
-            lines.add(HEADER);
+            lines.add(HEADER_V2);
             for (Map.Entry<String, SearchResponse> entry : cache.entrySet()) {
                 appendResponse(lines, entry.getKey(), entry.getValue());
             }
@@ -208,6 +228,11 @@ public class SearchCacheStore {
         for (String relatedKeyword : response.getRelatedKeywords()) {
             lines.add("R\t" + encode(relatedKeyword));
         }
+        for (Article article : response.getArticles()) {
+            lines.add("A\t" + encode(article.getTitle()) + "\t" + encode(article.getUrl()) + "\t"
+                    + encode(article.getSummary()) + "\t" + encode(article.getSource()) + "\t"
+                    + encode(article.getImageUrl()) + "\t" + encode(article.getRelatedType()));
+        }
         for (ClothingItem item : response.getResults()) {
             lines.add("I\t" + encode(item.getName()) + "\t" + encode(item.getUrl()) + "\t"
                     + item.getSum() + "\t" + item.getSelfScore() + "\t" + encode(item.getContent()));
@@ -231,7 +256,14 @@ public class SearchCacheStore {
                 + encode(product.getCategory()) + "\t" + encode(product.getBrand()) + "\t"
                 + encode(product.getSubCategory()) + "\t" + encodeList(product.getStyles()) + "\t"
                 + encodeList(product.getColor()) + "\t" + encodeList(product.getMaterial()) + "\t"
-                + encodeList(product.getSize()) + "\t" + encode(product.getDescription()));
+                + encodeList(product.getSize()) + "\t" + encode(product.getDescription()) + "\t"
+                + product.isEvidenceVerified());
+    }
+
+    private boolean parseBoolean(String value) {
+        if ("true".equals(value)) return true;
+        if ("false".equals(value)) return false;
+        throw new IllegalArgumentException("Invalid product evidence flag.");
     }
 
     private String encodeList(List<String> values) {

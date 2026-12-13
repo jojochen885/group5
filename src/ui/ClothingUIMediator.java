@@ -13,7 +13,7 @@ public class ClothingUIMediator {
         this.ui = ui;
     }
 
-    public SearchResponse onSearchAction() {
+    public String buildSearchQuery() {
         StringBuilder query = new StringBuilder();
         if (ui != null) {
             String text = ui.getKeywordText();
@@ -21,12 +21,20 @@ public class ClothingUIMediator {
                 query.append(text.trim());
             }
             if (ui.isKoreanChecked()) {
-                query.append(" 韓系");
+                if (!query.toString().contains("韓系")) {
+                    query.append(" 韓系");
+                }
             }
             if (ui.isJapaneseChecked()) {
-                query.append(" 日系");
+                if (!query.toString().contains("日系")) {
+                    query.append(" 日系");
+                }
             }
         }
-        return ViewController.getInstance().handleSearchRequest(query.toString().trim());
+        return query.toString().trim();
+    }
+
+    public SearchResponse onSearchAction() {
+        return ViewController.getInstance().handleSearchRequest(buildSearchQuery());
     }
 }

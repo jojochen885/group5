@@ -160,8 +160,8 @@ public class ClothingTree {
 
         for (ClothingItem item : candidates) {
             if (item == null || item.getSum() <= 0) {
-             continue;
-         }
+                continue;
+            }
             if (minHeap.size() < k) {
              minHeap.offer(item);
             }

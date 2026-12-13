@@ -23,6 +23,7 @@ public class Product {
     private List<String> material;
     private List<String> size;
     private String description;
+    private boolean evidenceVerified = true;
 
     public Product(String url, String gender, String category) {
         this.url = url;
@@ -79,6 +80,11 @@ public class Product {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public boolean isEvidenceVerified() { return evidenceVerified; }
+    public void setEvidenceVerified(boolean evidenceVerified) {
+        this.evidenceVerified = evidenceVerified;
+    }
 
     /**
      * 串接描述與標籤成一段文字供表外關鍵字比對

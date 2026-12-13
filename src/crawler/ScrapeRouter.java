@@ -126,44 +126,53 @@ public class ScrapeRouter {
     - 4. 以上皆無有效內容 -> Tavily 備援
      */
     public String fetchContent(String targetUrl, String fallbackQuery) {
+        if (ProductUrlPolicy.isDemandwareVariationEndpoint(targetUrl)) {
+            return "";
+        }
         String effectiveQuery = (fallbackQuery != null && !fallbackQuery.isBlank())
                 ? fallbackQuery
                 : targetUrl;
 
-        // 0. So-nice 商品：列表階段（expandHub）已經拿到標題，商品頁本身是 JS 載入、抓不到，直接用列表資料
+        if (isOtherDynamicSpaSite(targetUrl)) {
+            return searchWithTavily(effectiveQuery);
+        }
+
+        String pageContent = fetchPageContent(targetUrl);
+        if (isValidContent(pageContent)) {
+            return pageContent;
+        }
+        return searchWithTavily(effectiveQuery);
+    }
+
+    /**
+     * 只回傳由目標頁面或其商品 API 擷取的內容，不使用 Tavily 搜尋摘要。
+     */
+    public String fetchPageContent(String targetUrl) {
+        if (targetUrl == null || targetUrl.isBlank()
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(targetUrl)) {
+            return "";
+        }
+
         SoNiceCatalog.Item soNiceItem = soNice.lookup(targetUrl);
         if (soNiceItem != null) {
             return soNiceItem.title;
         }
 
-        // 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API，再補抓屬性頁（材質、特色、說明）
         if (isProductUrl(targetUrl)) {
             String apiText = fetchAndParseProductApi(targetUrl);
             if (!apiText.isBlank()) {
                 String attrText = fetchAttributeText(targetUrl);
                 return attrText.isBlank() ? apiText : apiText + " " + attrText;
             }
-            return searchWithTavily(effectiveQuery);
         }
 
-        // 2. 其他已知網址的動態網站（include_domains 中的網址）-> 走 Tavily 補抓
-        if (isOtherDynamicSpaSite(targetUrl)) {
-            return searchWithTavily(effectiveQuery);
-        }
-
-        // 3. 一般網頁 -> 抓 HTML、補抓內嵌 JSON/隱藏屬性，再走 HTMLHandler.getBody 萃取純文字
-        if (htmlHandler != null && targetUrl != null && !targetUrl.isBlank()) {
+        if (htmlHandler != null) {
             String html = htmlHandler.getHTML(targetUrl);
             if (html != null && !html.isBlank()) {
-                String combined = mergeGeneralPageContent(targetUrl, html);
-                if (isValidContent(combined)) {
-                    return combined;
-                }
+                return mergeGeneralPageContent(targetUrl, html);
             }
         }
-
-        // 4. 以上皆無有效內容 -> Tavily 備援
-        return searchWithTavily(effectiveQuery);
+        return "";
     }
 
     // 整合一般網頁的額外 JSON 屬性、隱藏屬性與 getBody 純文字

@@ -19,6 +19,7 @@ public class Keyword {
     private static final Map<String, Double> WEIGHT_TABLE = new HashMap<>();
     private static final Map<String, String> TERM_TYPE = new HashMap<>();
     private static final Map<String, String> REGISTERED_TERMS = new HashMap<>();
+    private static final Map<String, String> SYNONYMS = new HashMap<>();
 
     static {
         // 服飾核心屬性 (W = 10)
@@ -95,18 +96,58 @@ public class Keyword {
         register("極簡", 3.0, "風格");
         register("美式", 3.0, "風格");
         register("街頭", 3.0, "風格");
+        registerCanonical("哥特", "歌德風", 3.0, "風格");
+        registerCanonical("哥特風", "歌德風", 3.0, "風格");
+        registerCanonical("歌德", "歌德風", 3.0, "風格");
+        registerCanonical("Gothic", "歌德風", 3.0, "風格");
+        registerCanonical("Goth", "歌德風", 3.0, "風格");
+        register("歌德風", 3.0, "風格");
 
         // 顏色與材質 (W = 2)
         register("黑色", 2.0, "顏色");
         register("白色", 2.0, "顏色");
+        register("紅色", 2.0, "顏色");
+        register("红色", 2.0, "顏色");
+        register("黑", 2.0, "顏色");
+        register("红", 2.0, "顏色");
+        register("蓝色", 2.0, "顏色");
+        register("蓝", 2.0, "顏色");
         register("米白", 2.0, "顏色");
+        register("米白色", 2.0, "顏色");
+        register("奶油白", 2.0, "顏色");
+        register("象牙白", 2.0, "顏色");
         register("駝色", 2.0, "顏色");
+        register("驼色", 2.0, "顏色");
         register("卡其", 2.0, "顏色");
         register("藍色", 2.0, "顏色");
         register("深藍", 2.0, "顏色");
+        register("深藍色", 2.0, "顏色");
+        register("淺藍", 2.0, "顏色");
+        register("淺藍色", 2.0, "顏色");
         register("灰色", 2.0, "顏色");
         register("咖啡色", 2.0, "顏色");
+        register("棕色", 2.0, "顏色");
         register("杏色", 2.0, "顏色");
+        register("black", 2.0, "顏色");
+        register("white", 2.0, "顏色");
+        register("off-white", 2.0, "顏色");
+        register("cream", 2.0, "顏色");
+        register("ivory", 2.0, "顏色");
+        register("blue", 2.0, "顏色");
+        register("dark blue", 2.0, "顏色");
+        register("light blue", 2.0, "顏色");
+        register("navy", 2.0, "顏色");
+        register("red", 2.0, "顏色");
+        register("camel", 2.0, "顏色");
+        register("khaki", 2.0, "顏色");
+        register("brown", 2.0, "顏色");
+        register("coffee", 2.0, "顏色");
+        register("白", 2.0, "顏色");
+        register("黒", 2.0, "顏色");
+        register("青", 2.0, "顏色");
+        register("青色", 2.0, "顏色");
+        register("赤", 2.0, "顏色");
+        register("赤色", 2.0, "顏色");
         register("羊毛", 2.0, "材質");
         register("鋪棉", 2.0, "材質");
         register("防風防潑水", 2.0, "材質");
@@ -138,21 +179,140 @@ public class Keyword {
         REGISTERED_TERMS.put(key, word);
     }
 
+    private static void registerCanonical(String alias, String canonical, double weight, String type) {
+        String aliasKey = alias.trim().toLowerCase(Locale.ROOT);
+        String canonicalKey = normalize(canonical);
+        SYNONYMS.put(aliasKey, canonicalKey);
+        WEIGHT_TABLE.put(aliasKey, weight);
+        TERM_TYPE.put(aliasKey, type);
+        REGISTERED_TERMS.put(aliasKey, alias);
+        WEIGHT_TABLE.put(canonicalKey, weight);
+        TERM_TYPE.put(canonicalKey, type);
+    }
+
     private static String normalize(String word) {
-        return word == null ? "" : word.trim().toLowerCase(Locale.ROOT);
+        if (word == null) return "";
+        String normalized = word.trim().toLowerCase(Locale.ROOT);
+        return SYNONYMS.getOrDefault(normalized, normalized);
     }
 
     public Keyword(String name, double weight) {
-        this.name = name != null ? name.trim() : "";
+        this.name = canonicalName(name);
         this.weight = weight;
         this.count = 0;
     }
 
     public Keyword(String name) {
-        this.name = name != null ? name.trim() : "";
+        this.name = canonicalName(name);
         // 表外詞預設權重 1.0，組員 A 可依需求調整
         this.weight = WEIGHT_TABLE.getOrDefault(normalize(this.name), 1.0);
         this.count = 0;
+    }
+
+    public static String canonicalName(String name) {
+        if (name == null) return "";
+        String trimmed = name.trim();
+        String normalized = trimmed.toLowerCase(Locale.ROOT);
+        if (SYNONYMS.containsKey(normalized)) {
+            return "歌德風";
+        }
+        return trimmed;
+    }
+
+    public static double colorMatchScore(String requested, String actual) {
+        String query = colorKey(requested);
+        String value = colorKey(actual);
+        if (query.isEmpty() || value.isEmpty()) return 0.0;
+        if (query.equals(value)) return 1.0;
+
+        String queryFamily = colorFamily(query);
+        String valueFamily = colorFamily(value);
+        if (queryFamily == null || !queryFamily.equals(valueFamily)) return 0.0;
+        if ("blue".equals(queryFamily)) {
+            return query.equals("blue") || value.equals("blue") ? 0.65 : 0.35;
+        }
+        return 0.65;
+    }
+
+    private static String colorKey(String value) {
+        if (value == null) return "";
+        String normalized = value.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[\\s_-]+", "");
+        switch (normalized) {
+            case "藍":
+            case "蓝":
+            case "藍色":
+            case "蓝色":
+            case "青":
+            case "青色":
+            case "blue":
+                return "blue";
+            case "深藍":
+            case "深藍色":
+            case "深蓝":
+            case "darkblue":
+            case "navy":
+                return "darkblue";
+            case "淺藍":
+            case "淺藍色":
+            case "浅蓝":
+            case "lightblue":
+                return "lightblue";
+            case "白":
+            case "白色":
+            case "white":
+                return "white";
+            case "米白":
+            case "米白色":
+            case "奶油白":
+            case "象牙白":
+            case "offwhite":
+            case "cream":
+            case "ivory":
+                return "offwhite";
+            case "黑":
+            case "黑色":
+            case "黒":
+            case "black":
+                return "black";
+            case "紅":
+            case "紅色":
+            case "红":
+            case "红色":
+            case "赤":
+            case "赤色":
+            case "red":
+                return "red";
+            case "駝色":
+            case "驼色":
+            case "camel":
+                return "camel";
+            case "卡其":
+            case "khaki":
+                return "khaki";
+            case "棕色":
+            case "brown":
+                return "brown";
+            case "咖啡色":
+            case "coffee":
+                return "coffee";
+            default:
+                return normalized;
+        }
+    }
+
+    private static String colorFamily(String color) {
+        switch (color) {
+            case "blue":
+            case "darkblue":
+            case "lightblue":
+                return "blue";
+            case "white":
+            case "offwhite":
+                return "white";
+            default:
+                return color;
+        }
     }
 
     public String getName() { return name; }

@@ -3,6 +3,7 @@ package ui;
 import controller.SearchResponse;
 import model.Keyword;
 import model.Product;
+import model.Article;
 import tree.ClothingItem;
 
 import javax.swing.*;
@@ -354,6 +355,9 @@ public class MainFrame extends JFrame {
         List<ClothingItem> results = response != null
                 ? response.getResults()
                 : java.util.Collections.emptyList();
+        List<Article> articles = response != null
+                ? response.getArticles()
+                : java.util.Collections.emptyList();
         List<String> relatedKeywords = response != null
                 ? response.getRelatedKeywords()
                 : java.util.Collections.emptyList();
@@ -361,8 +365,8 @@ public class MainFrame extends JFrame {
         String cacheText = response != null && response.isFromCache() ? "（使用本機快取）" : "";
         cardsGridPanel.removeAll();
 
-        if (results == null || results.isEmpty()) {
-            statusLabel.setText("搜尋完成：共找到 0 筆符合條件的服飾單品"
+        if ((results == null || results.isEmpty()) && (articles == null || articles.isEmpty())) {
+            statusLabel.setText("搜尋完成：共找到 0 筆商品或相關文章"
                     + cacheText);
             cardsGridPanel.setLayout(new BorderLayout());
 
@@ -392,14 +396,20 @@ public class MainFrame extends JFrame {
 
         // 切換為單欄卡片網格排版
         cardsGridPanel.setLayout(new GridLayout(0, 1, 0, 16));
-        statusLabel.setText(String.format("已為你精選出前 %d 名最適配單品（依關鍵字加權總分由高到低排序）%s",
-                results.size(), cacheText));
+        statusLabel.setText(String.format(
+                "搜尋完成：商品 %d 筆，相關文章 %d 筆%s",
+                results.size(), articles.size(), cacheText));
 
-        double maxScore = results.get(0).getSum() > 0 ? results.get(0).getSum() : 1.0;
+        double maxScore = results.isEmpty()
+                ? 1.0
+                : (results.get(0).getSum() > 0 ? results.get(0).getSum() : 1.0);
 
         int rank = 1;
         for (ClothingItem item : results) {
             cardsGridPanel.add(createProductCard(item, rank++, maxScore));
+        }
+        for (Article article : articles) {
+            cardsGridPanel.add(createArticleCard(article));
         }
 
         cardsGridPanel.revalidate();
@@ -444,6 +454,56 @@ public class MainFrame extends JFrame {
                 Integer.MAX_VALUE, relatedKeywordsPanel.getPreferredSize().height));
         relatedKeywordsPanel.revalidate();
         relatedKeywordsPanel.repaint();
+    }
+
+    private JPanel createArticleCard(Article article) {
+        RoundedPanel card = new RoundedPanel(18, BG_CARD, BORDER_SOFT);
+        card.setLayout(new BorderLayout(0, 8));
+        card.setBorder(new EmptyBorder(16, 18, 16, 18));
+
+        JLabel typeLabel = new JLabel("服裝介紹文章");
+        typeLabel.setFont(getCustomFont(Font.BOLD, 11));
+        typeLabel.setForeground(ACCENT_CARAMEL);
+
+        JPanel middle = new JPanel();
+        middle.setLayout(new BoxLayout(middle, BoxLayout.Y_AXIS));
+        middle.setOpaque(false);
+
+        JLabel title = new JLabel(article.getTitle());
+        title.setFont(getCustomFont(Font.BOLD, 16));
+        title.setForeground(TEXT_PRIMARY);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String summary = article.getSummary();
+        if (summary.length() > 320) summary = summary.substring(0, 320) + "...";
+        JLabel summaryLabel = new JLabel("<html>" + summary
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                + "</html>");
+        summaryLabel.setFont(getCustomFont(Font.PLAIN, 12));
+        summaryLabel.setForeground(TEXT_SECONDARY);
+        summaryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel sourceLabel = new JLabel(article.getSource());
+        sourceLabel.setFont(getCustomFont(Font.PLAIN, 11));
+        sourceLabel.setForeground(TEXT_SECONDARY);
+        sourceLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        middle.add(title);
+        middle.add(Box.createVerticalStrut(6));
+        middle.add(summaryLabel);
+        middle.add(Box.createVerticalStrut(6));
+        middle.add(sourceLabel);
+
+        RoundedButton openButton = new RoundedButton(
+                "開啟文章", ACCENT_CARAMEL, ACCENT_HOVER, Color.WHITE, 14);
+        openButton.setFont(getCustomFont(Font.BOLD, 12));
+        openButton.setPreferredSize(new Dimension(96, 34));
+        openButton.addActionListener(e -> openBrowser(article.getUrl()));
+
+        card.add(typeLabel, BorderLayout.NORTH);
+        card.add(middle, BorderLayout.CENTER);
+        card.add(openButton, BorderLayout.EAST);
+        return card;
     }
 
     private JPanel createProductCard(ClothingItem item, int rank, double maxScore) {

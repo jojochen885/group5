@@ -20,7 +20,7 @@
 
 ### 主要搜尋流程
 
-`MainFrame` → `ClothingUIMediator` → `ViewController` → `ClothingFacade` → `ClothingManager` → Tavily/爬蟲 → `ClothingTree` / `ClothingItem` → 後序加權排名與 LCS 相關詞 → UI。一般母網頁作為商品子頁的父節點；網路結果不可用時使用相同查詢的本機快取，並可退回已載入的本機樹資料。
+`MainFrame` → `ClothingUIMediator` → `ViewController` → `ClothingFacade` → `ClothingManager` → Tavily/爬蟲 → `ClothingTree` / `ClothingItem` → 後序加權排名與 LCS 相關詞 → UI。一般母網頁可作為分類結果及商品子頁的來源脈絡，但母頁內容不會作為子商品的相關性證據；網路結果不可用時使用相同查詢的本機快取，並可退回已載入的本機樹資料。
 
 ### 專案結構與分工 (`src/`)
 
@@ -49,7 +49,7 @@ java -cp bin Main
 
 ### Tavily API 設定
 
-線上搜尋需設定 `TAVILY_API_KEY` 環境變數，或將 `src/resources/tavily.properties.example` 複製為專案根目錄的 `tavily.properties` 並填入金鑰。桌面介面啟動時會自動搜尋「日系 寬褲」；若本機已有相同查詢快取，會立即顯示，否則執行線上搜尋。搜尋成功的結果會寫入 `cache/search_cache.txt`，重啟後仍可讀取；要重新抓取同一查詢，請刪除快取檔後再搜尋；未命中快取而線上結果不可用時，會退回已載入的本機樹資料。
+線上搜尋需設定 `TAVILY_API_KEY` 環境變數，或將 `src/resources/tavily.properties.example` 複製為專案根目錄的 `tavily.properties` 並填入金鑰。桌面介面啟動時會自動搜尋「日系 寬褲」；若本機已有相同查詢快取，會立即顯示，否則執行線上搜尋。搜尋成功的結果會寫入 `cache/search_cache.txt`，重啟後仍可讀取；快取版本 1 的舊商品紀錄會保留，但因缺少商品自身證據標記，不會用於排名或快取回退；版本 2 會保存證據狀態。未命中快取而線上結果不可用時，會退回已載入的本機樹資料。
 
 ### 搜尋管線測試
 
