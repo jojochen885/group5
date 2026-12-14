@@ -4,11 +4,8 @@ import controller.SearchResponse;
 import crawler.HTMLHandler;
 import crawler.TavilySearcher;
 import java.io.IOException;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,8 +35,10 @@ public class SearchRegressionTest {
                     : "JOJO should reach the search provider as a standalone query";
             assert searcher.queries.contains("jojo gu")
                     : "The original JOJO + GU query should be preserved";
-            assert searcher.queries.stream().filter("韓系 女裝 黑色"::equals).count() == 1
-                    : "Adding/removing gender and color refinements should reuse the style candidate set";
+            assert searcher.queries.stream().filter("韓系"::equals).count() == 1
+                    : "Style refinements should retrieve the normalized broad candidate set";
+            assert !searcher.queries.contains("韓系 女裝 黑色")
+                    : "Product filters should be applied locally after broad candidate retrieval";
             System.out.println("Search regression checks passed.");
         } finally {
             Files.deleteIfExists(cacheDirectory.resolve("cache.txt"));
@@ -63,23 +62,14 @@ public class SearchRegressionTest {
         @Override
         public List<SearchResult> searchDetailed(String rawQuery) {
             queries.add(rawQuery);
-            String color = rawQuery.contains("黑色") ? "黑色"
-                    : rawQuery.contains("白色") ? "白色"
-                    : rawQuery.contains("紅色") ? "紅色"
-                    : null;
             String evidence = rawQuery.equalsIgnoreCase("jojo")
                     ? "JOJO 聯名服飾"
                     : rawQuery.equalsIgnoreCase("jojo gu")
                             ? "JOJO x GU 聯名服飾"
-                            : rawQuery + " 服飾商品";
-            String colorUrl = "黑色".equals(color) ? "black"
-                    : "白色".equals(color) ? "white"
-                    : "紅色".equals(color) ? "red" : "";
+                            : "服飾商品候選";
             return List.of(new SearchResult(
                     evidence,
-                    "https://shop.example.com/product/regression-item"
-                            + "?q=" + URLEncoder.encode(rawQuery, StandardCharsets.UTF_8)
-                            + (colorUrl.isEmpty() ? "" : "&color=" + colorUrl),
+                    "https://shop.example.com/product/regression-item",
                     evidence));
         }
     }
@@ -87,24 +77,13 @@ public class SearchRegressionTest {
     private static class MetadataSparseHTMLHandler extends HTMLHandler {
         @Override
         public String getHTML(String url) {
-            String color = url.contains("color=black") ? "黑色"
-                    : url.contains("color=white") ? "白色"
-                    : url.contains("color=red") ? "紅色"
-                    : "";
-            String query = "";
-            int queryStart = url.indexOf("?q=");
-            if (queryStart >= 0) {
-                int queryEnd = url.indexOf('&', queryStart);
-                String encodedQuery = url.substring(queryStart + 3,
-                        queryEnd >= 0 ? queryEnd : url.length());
-                query = URLDecoder.decode(encodedQuery, StandardCharsets.UTF_8);
-            }
-            String title = (query + " " + color + " 日常款上衣").trim();
-            String details = (query + " 女裝 " + color
-                    + "上衣 商品價格 NT$1200").trim();
+            String title = "JOJO GU 女裝 韓系 日系 工裝 甜美 上衣";
+            String details = "JOJO GU 女裝 韓系 日系 工裝 甜美 黑色 白色 紅色 上衣 商品價格 NT$1200";
             return "<html><head><title>" + title + "</title></head>"
                     + "<body><script type=\"application/ld+json\">"
                     + "{\"@type\":\"Product\",\"name\":\"" + title + "\","
+                    + "\"description\":\"" + details + "\","
+                    + "\"category\":\"上衣\",\"style\":\"韓系 日系 工裝 甜美\","
                     + "\"offers\":{\"price\":\"1200\"}}"
                     + "</script>" + details + "</body></html>";
         }

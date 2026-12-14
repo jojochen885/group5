@@ -34,6 +34,8 @@ public class ClothingManager {
     private static final Pattern KNOWLEDGE_TITLE =
             Pattern.compile("百科|維基|定義|歷史|起源|知識|wiki|encyclopedia",
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final List<String> STYLE_CANDIDATE_KINDS =
+            List.of("洋裝", "上衣", "下身", "外套");
 
     private static class CandidateSnapshot {
         private final ClothingTree tree;
@@ -42,7 +44,13 @@ public class ClothingManager {
 
         private CandidateSnapshot(ClothingTree tree, List<Article> articles) {
             this.tree = tree;
-            this.articles = Collections.unmodifiableList(new ArrayList<>(articles));
+            List<Article> candidates = new ArrayList<>();
+            if (articles != null) {
+                for (Article article : articles) {
+                    if (article != null) candidates.add(copyArticle(article));
+                }
+            }
+            this.articles = Collections.unmodifiableList(candidates);
             this.createdAt = System.currentTimeMillis();
         }
     }
@@ -301,7 +309,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
     }
 
-    String candidateKey = baseCandidateKey(rawInput);
+    String candidateKey = baseCandidateKey(keywords);
     CandidateSnapshot candidateSnapshot = candidateCache.get(candidateKey);
     if (candidateSnapshot != null
             && System.currentTimeMillis() - candidateSnapshot.createdAt <= SEARCH_CACHE_TTL_MS) {
@@ -319,7 +327,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         candidateCache.remove(candidateKey);
     }
 
-    List<TavilySearcher.SearchResult> webResults = tavilySearcher.searchDetailed(rawInput);
+    List<TavilySearcher.SearchResult> webResults = searchCandidateQueries(
+            candidateSearchQueries(rawInput, keywords));
     ClothingTree webTree = createTree("搜尋結果：" + rawInput.trim());
     lastSearchTree = webTree;
     List<Article> articles = new ArrayList<>();
@@ -331,6 +340,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
     int entityMismatchCount = 0;
     int productParsedCount = 0;
     int articleParsedCount = 0;
+    List<Article> candidateArticles = new ArrayList<>();
     boolean entitySearch = tavilySearcher.detectSearchIntent(rawInput)
             == TavilySearcher.SearchIntent.PERSON_OR_GROUP;
     System.out.println("[Search] Tavily 回傳 " + webResults.size() + " 筆");
@@ -462,11 +472,11 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         ranked = search(keywords, topK);
     }
 
+    candidateArticles.addAll(articles);
     List<String> relatedKeywords = relatedKeywords(rawInput, ranked);
     SearchResponse response = new SearchResponse(
-            ranked, relatedKeywords, filterCandidateArticles(articles, keywords), false);
-    articles = new ArrayList<>(response.getArticles());
-    for (Article article : articles) {
+            ranked, relatedKeywords, filterCandidateArticles(candidateArticles, keywords), false);
+    for (Article article : response.getArticles()) {
         System.out.println("[Rank] 文章=\"" + article.getTitle()
                 + "\" URL=\"" + article.getUrl()
                 + "\" 類型=文章 分數=" + article.getRelevanceScore());
@@ -480,17 +490,17 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             + "；文章解析成功=" + articleParsedCount
             + "；篩選排除=" + filteredCount
             + "；最終商品=" + ranked.size()
-            + "；最終文章=" + articles.size());
+            + "；最終文章=" + response.getArticles().size());
 
     if (productParsedCount > 0 || articleParsedCount > 0) {
-        candidateCache.put(candidateKey, new CandidateSnapshot(webTree, articles));
+        candidateCache.put(candidateKey, new CandidateSnapshot(webTree, candidateArticles));
         while (candidateCache.size() > 50) {
             String oldest = candidateCache.keySet().iterator().next();
             candidateCache.remove(oldest);
         }
     }
 
-    if (!ranked.isEmpty() || !articles.isEmpty()) {
+    if (!ranked.isEmpty() || !response.getArticles().isEmpty()) {
         searchCache.put(cacheKey, copyResponse(response, false));
         searchCacheTime.put(cacheKey, System.currentTimeMillis());
 
@@ -664,8 +674,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             case "下身":
             case "長裙":
             case "短裙":
+            case "裙裝":
             case "牛仔褲":
             case "休閒褲":
+            case "褲裝":
             case "寬褲":
                 return "下身";
             case "套裝":
@@ -682,24 +694,202 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
     }
 
-    private String baseCandidateKey(String rawInput) {
-        if (rawInput == null) return "";
-        List<Keyword> keywords = tokenize(rawInput);
-        StringBuilder key = new StringBuilder();
+    private String baseCandidateKey(List<Keyword> keywords) {
+        List<String> anchors = new ArrayList<>();
+        List<String> kinds = new ArrayList<>();
+        List<Keyword> genderKeywords = new ArrayList<>();
         for (Keyword keyword : keywords) {
             if (keyword == null) continue;
             String type = keyword.getType();
-            if ("性別".equals(type) || "種類".equals(type) || "顏色".equals(type)
-                    || "材質".equals(type) || "尺寸".equals(type)) {
+            if ("性別".equals(type)) {
+                genderKeywords.add(keyword);
+            } else if ("種類".equals(type)) {
+                kinds.add(keyword.getName().toLowerCase(Locale.ROOT));
+            } else if ("顏色".equals(type) || "材質".equals(type) || "尺寸".equals(type)) {
                 continue;
+            } else {
+                String name = keyword.getName().toLowerCase(Locale.ROOT);
+                anchors.add(type + ":" + name);
             }
-            if (key.length() > 0) key.append(' ');
-            key.append(keyword.getName().toLowerCase(Locale.ROOT));
         }
-        if (key.length() == 0) {
-            key.append(rawInput.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT));
+        Collections.sort(kinds);
+        List<String> genderOptions = genderOptions(genderKeywords);
+        Collections.sort(genderOptions);
+
+        if (!anchors.isEmpty()) {
+            List<String> intent = new ArrayList<>(anchors);
+            for (String kind : kinds) {
+                intent.add("種類:" + kind);
+            }
+            if (!genderKeywords.isEmpty()) {
+                intent.add("性別:" + String.join(",", genderOptions));
+            }
+            Collections.sort(intent);
+            return "intent:" + String.join("|", intent);
         }
-        return key.toString();
+
+        if (!genderOptions.isEmpty()) {
+            List<String> intent = new ArrayList<>();
+            intent.add("性別:" + String.join(",", genderOptions));
+            for (String kind : kinds) {
+                intent.add("種類:" + kind);
+            }
+            Collections.sort(intent);
+            return "intent:" + String.join("|", intent);
+        }
+
+        if (!kinds.isEmpty()) {
+            return "kind:" + String.join("|", kinds);
+        }
+
+        List<String> exactTerms = new ArrayList<>();
+        for (Keyword keyword : keywords) {
+            if (keyword != null) {
+                exactTerms.add(keyword.getType() + ":"
+                        + keyword.getName().toLowerCase(Locale.ROOT));
+            }
+        }
+        Collections.sort(exactTerms);
+        return "exact:" + String.join("|", exactTerms);
+    }
+
+    private List<String> candidateSearchQueries(String rawInput, List<Keyword> keywords) {
+        if (tavilySearcher.detectSearchIntent(rawInput)
+                == TavilySearcher.SearchIntent.PERSON_OR_GROUP) {
+            return List.of(rawInput.trim().replaceAll("\\s+", " "));
+        }
+
+        List<String> anchors = new ArrayList<>();
+        List<String> requestedKinds = new ArrayList<>();
+        List<Keyword> genderKeywords = new ArrayList<>();
+        boolean hasStyle = false;
+        for (Keyword keyword : keywords) {
+            if (keyword == null) continue;
+            String type = keyword.getType();
+            if ("性別".equals(type)) {
+                genderKeywords.add(keyword);
+            } else if ("種類".equals(type)) {
+                requestedKinds.add(keyword.getName().toLowerCase(Locale.ROOT));
+            } else if ("顏色".equals(type) || "材質".equals(type) || "尺寸".equals(type)) {
+                continue;
+            } else {
+                anchors.add(keyword.getName().toLowerCase(Locale.ROOT));
+                hasStyle |= "風格".equals(type);
+            }
+        }
+
+        LinkedHashSet<String> queries = new LinkedHashSet<>();
+        String baseQuery = String.join(" ", anchors);
+        List<String> genders = genderOptions(genderKeywords);
+        if (genders.isEmpty()) {
+            genders = Collections.singletonList("");
+        }
+
+        if (!requestedKinds.isEmpty()) {
+            for (String gender : genders) {
+                for (String kind : requestedKinds) {
+                    queries.add(joinQueryTerms(baseQuery, kind, gender));
+                }
+            }
+            return new ArrayList<>(queries);
+        }
+
+        if (!baseQuery.isBlank()) {
+            for (String gender : genders) {
+                queries.add(joinQueryTerms(baseQuery, gender));
+                if (hasStyle) {
+                    for (String kind : STYLE_CANDIDATE_KINDS) {
+                        queries.add(joinQueryTerms(baseQuery, kind, gender));
+                    }
+                }
+            }
+            return new ArrayList<>(queries);
+        }
+
+        if (!genderKeywords.isEmpty()) {
+            for (String gender : genders) {
+                queries.add(gender);
+            }
+            return new ArrayList<>(queries);
+        }
+
+        if (rawInput != null && !rawInput.isBlank()) {
+            queries.add(rawInput.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT));
+        }
+        return new ArrayList<>(queries);
+    }
+
+    private String joinQueryTerms(String... terms) {
+        List<String> nonBlankTerms = new ArrayList<>();
+        for (String term : terms) {
+            if (term != null && !term.isBlank()) {
+                nonBlankTerms.add(term);
+            }
+        }
+        return String.join(" ", nonBlankTerms);
+    }
+
+    private List<TavilySearcher.SearchResult> searchCandidateQueries(List<String> queries) {
+        Map<String, TavilySearcher.SearchResult> unique = new LinkedHashMap<>();
+        for (String query : queries) {
+            List<TavilySearcher.SearchResult> results = tavilySearcher.searchDetailed(query);
+            if (results == null) continue;
+            for (TavilySearcher.SearchResult result : results) {
+                if (result == null || result.getUrl() == null || result.getUrl().isBlank()) {
+                    continue;
+                }
+                unique.putIfAbsent(candidateUrlKey(result.getUrl()), result);
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    private String candidateUrlKey(String url) {
+        try {
+            URI uri = URI.create(url).normalize();
+            if (uri.getScheme() == null || uri.getHost() == null) {
+                return url.trim();
+            }
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            if (path.length() > 1 && path.endsWith("/")) {
+                path = path.substring(0, path.length() - 1);
+            }
+            return uri.getScheme().toLowerCase(Locale.ROOT) + "://"
+                    + uri.getHost().toLowerCase(Locale.ROOT)
+                    + (uri.getPort() < 0 ? "" : ":" + uri.getPort())
+                    + path
+                    + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+        } catch (IllegalArgumentException e) {
+            return url.trim();
+        }
+    }
+
+    private List<String> genderOptions(List<Keyword> genderKeywords) {
+        boolean male = false;
+        boolean female = false;
+        boolean neutral = false;
+        for (Keyword keyword : genderKeywords) {
+            if (keyword == null) continue;
+            String gender = canonicalGender(keyword.getName());
+            male |= "男裝".equals(gender);
+            female |= "女裝".equals(gender);
+            neutral |= "中性款".equals(gender);
+        }
+        LinkedHashSet<String> options = new LinkedHashSet<>();
+        if (male) {
+            options.add("男裝");
+            options.add("中性款");
+        }
+        if (female) options.add("女裝");
+        if (neutral) options.add("中性款");
+        return new ArrayList<>(options);
+    }
+
+    private String canonicalGender(String gender) {
+        if (gender != null && "Unisex".equalsIgnoreCase(gender.trim())) {
+            return "中性款";
+        }
+        return Keyword.canonicalName(gender);
     }
 
     private String titleFromContent(String content) {
@@ -796,13 +986,13 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         List<ClothingItem> allTopResults = new ArrayList<>();
         if (k <= 0 || keywords == null || keywords.isEmpty()) return allTopResults;
 
-        String targetGender = null;
+        List<Keyword> genderKeywords = new ArrayList<>();
         List<Keyword> categoryKeywords = new ArrayList<>();
 
         for (Keyword kw : keywords) {
             String type = kw.getType();
             if ("性別".equals(type)) {
-                targetGender = "Unisex".equalsIgnoreCase(kw.getName()) ? "中性款" : kw.getName();
+                genderKeywords.add(kw);
             } else if ("種類".equals(type)) {
                 categoryKeywords.add(kw);
             }
@@ -812,47 +1002,16 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             tree.resetScores();
             Set<ClothingItem> candidateSet = new LinkedHashSet<>();
 
-            if (!categoryKeywords.isEmpty()) {
+            if (!genderKeywords.isEmpty()) {
+                candidateSet.addAll(tree.findProductsUnder(tree.getRoot()));
+            } else if (!categoryKeywords.isEmpty()) {
                 for (Keyword catKw : categoryKeywords) {
-                    if (targetGender != null) {
-                        // 有指定性別與種類
-                        for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
-                            if (isUnderGender(node, targetGender)) {
-                                node.setSelfScore(catKw.getWeight());
-                                candidateSet.addAll(tree.findProductsUnder(node));
-                            }
-                        }
-                    } else {
-                        // 不指定性別，跨性別找同名品類
-                        for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
-                            node.setSelfScore(catKw.getWeight());
-                        }
-                        candidateSet.addAll(tree.findByCategory(catKw.getName()));
+                    for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
+                        candidateSet.addAll(tree.findProductsUnder(node));
                     }
                 }
-                if (targetGender != null) {
-                    ClothingItem unknownGenderNode = tree.findByPath("未知性別");
-                    if (unknownGenderNode != null) {
-                        candidateSet.addAll(tree.findProductsUnder(unknownGenderNode));
-                    }
-                    addProductsUnderClassificationUnknown(
-                            tree, candidateSet, targetGender);
-                    addProductsUnderClassificationUnknown(
-                            tree, candidateSet, "未知性別");
-                } else {
-                    for (String gender : new String[] {"女裝", "男裝", "中性款", "未知性別"}) {
-                        addProductsUnderClassificationUnknown(tree, candidateSet, gender);
-                    }
-                }
-            } else if (targetGender != null) {
-                ClothingItem genderNode = tree.findByPath(targetGender);
-                if (genderNode != null) {
-                    genderNode.setSelfScore(5.0);
-                    candidateSet.addAll(tree.findProductsUnder(genderNode));
-                }
-                ClothingItem unknownGenderNode = tree.findByPath("未知性別");
-                if (unknownGenderNode != null) {
-                    candidateSet.addAll(tree.findProductsUnder(unknownGenderNode));
+                for (String gender : new String[] {"女裝", "男裝", "中性款", "未知性別"}) {
+                    addProductsUnderClassificationUnknown(tree, candidateSet, gender);
                 }
             } else {
                 // 未指定性別與種類時，搜尋整棵樹所有商品
@@ -938,16 +1097,20 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         for (Article article : response.getArticles()) {
             if (article == null) continue;
             if (!isNavigableProductUrl(article.getUrl()) || !isFashionArticle(article)) continue;
-            Article copy = new Article(
-                    article.getTitle(), article.getUrl(), article.getSummary());
-            copy.setSource(article.getSource());
-            copy.setImageUrl(article.getImageUrl());
-            copy.setRelatedType(article.getRelatedType());
-            copy.setRelevanceScore(article.getRelevanceScore());
-            articleCopies.add(copy);
+            articleCopies.add(copyArticle(article));
         }
         return new SearchResponse(
                 copies, response.getRelatedKeywords(), articleCopies, fromCache);
+    }
+
+    private static Article copyArticle(Article source) {
+        Article copy = new Article(source.getTitle(), source.getUrl(), source.getSummary());
+        copy.setSource(source.getSource());
+        copy.setImageUrl(source.getImageUrl());
+        copy.setRelatedType(source.getRelatedType());
+        copy.setRelevanceScore(source.getRelevanceScore());
+        copy.setFemaleFashionEvidence(source.hasFemaleFashionEvidence());
+        return copy;
     }
 
     private SearchResponse filterResponseBySearchConditions(
@@ -993,10 +1156,40 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                     evidence = Math.max(evidence, 4.0);
                 }
                 matched.setCount(evidence);
+            } else if ("性別".equals(requested.getType())) {
+                matched.setCount(genderKeywordEvidence(item, requested, keywords));
+            } else if ("種類".equals(requested.getType())) {
+                matched.setCount(hasKindEvidence(item, requested) ? 1.0 : 0.0);
             } else if ("顏色".equals(requested.getType()) && matched.getCount() == 0) {
                 matched.setCount(0.5);
             }
         }
+    }
+
+    private double genderKeywordEvidence(
+            ClothingItem item, Keyword requestedGender, List<Keyword> queryKeywords) {
+        return genderKeywordEvidence(
+                productGenderEvidence(item), requestedGender, queryKeywords);
+    }
+
+    private double genderKeywordEvidence(
+            Set<String> evidence, Keyword requestedGender, List<Keyword> queryKeywords) {
+        String requested = canonicalGender(requestedGender.getName());
+        if (evidence.contains(requested)) return 1.0;
+        if ("男裝".equals(requested)
+                && genderOptions(keywordsByType(queryKeywords, "性別")).contains("男裝")
+                && !hasExplicitGenderKeyword(queryKeywords, "中性款")
+                && evidence.contains("中性款")) {
+            return 0.5;
+        }
+        return 0.0;
+    }
+
+    private boolean hasExplicitGenderKeyword(List<Keyword> keywords, String gender) {
+        for (Keyword keyword : keywordsByType(keywords, "性別")) {
+            if (gender.equals(canonicalGender(keyword.getName()))) return true;
+        }
+        return false;
     }
 
     private double styleEvidenceCount(String title, String content, Keyword style) {
@@ -1049,6 +1242,11 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             double evidence;
             if ("風格".equals(keyword.getType())) {
                 evidence = styleEvidenceCount(title, summary, keyword);
+            } else if ("性別".equals(keyword.getType())) {
+                evidence = genderKeywordEvidence(
+                        genderEvidenceFromText(title + " " + summary), keyword, keywords);
+            } else if ("種類".equals(keyword.getType())) {
+                evidence = kindTextMatches(title + " " + summary, keyword.getName()) ? 1.0 : 0.0;
             } else if ("顏色".equals(keyword.getType())) {
                 evidence = containsSearchTerm(title, keyword.getName()) ? 2.0 : 0.75;
             } else if (containsSearchTerm(title, keyword.getName())) {
@@ -1091,6 +1289,9 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 || ProductUrlPolicy.isDemandwareVariationEndpoint(article.getUrl())
                 || HTMLHandler.isBrandHomePageUrl(article.getUrl())) {
             return false;
+        }
+        if (article.hasFemaleFashionEvidence()) {
+            return true;
         }
         if ("分類頁".equals(article.getRelatedType())) {
             return htmlHandler.isFashionCategoryContent(
@@ -1142,10 +1343,25 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             return "invalid_product";
         }
         Product product = item.getProduct();
+        List<Keyword> genderKeywords = keywordsByType(keywords, "性別");
+        if (!genderKeywords.isEmpty() && !matchesProductGender(item, genderKeywords)) {
+            return "性別";
+        }
+        List<Keyword> styleKeywords = keywordsByType(keywords, "風格");
+        for (Keyword style : styleKeywords) {
+            if (!hasStyleEvidence(item, style)) return "風格";
+        }
+        List<Keyword> kindKeywords = keywordsByType(keywords, "種類");
+        if (!kindKeywords.isEmpty()
+                && kindKeywords.stream().noneMatch(kind -> hasKindEvidence(item, kind))) {
+            return "種類";
+        }
+
         for (Keyword keyword : keywords) {
             if (keyword == null || keyword.getType() == null) continue;
             String type = keyword.getType();
-            if ("核心屬性".equals(type) || "通路".equals(type)) {
+            if ("核心屬性".equals(type) || "通路".equals(type)
+                    || "性別".equals(type) || "風格".equals(type) || "種類".equals(type)) {
                 continue;
             }
             if ("品牌".equals(type)) {
@@ -1153,17 +1369,6 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 if (brands != null && !brands.isEmpty()
                         && !hasBrandEvidence(item, keyword)) {
                     return type;
-                }
-                continue;
-            }
-            if ("風格".equals(type)) {
-                List<String> styles = product.getAttribute(type);
-                if (styles != null && !styles.isEmpty()) {
-                    boolean matches = styles.stream()
-                            .filter(style -> style != null)
-                            .map(Keyword::canonicalName)
-                            .anyMatch(style -> style.equalsIgnoreCase(keyword.getName()));
-                    if (!matches) return type;
                 }
                 continue;
             }
@@ -1190,6 +1395,97 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             }
         }
         return null;
+    }
+
+    private List<Keyword> keywordsByType(List<Keyword> keywords, String type) {
+        List<Keyword> matches = new ArrayList<>();
+        for (Keyword keyword : keywords) {
+            if (keyword != null && type.equals(keyword.getType())) matches.add(keyword);
+        }
+        return matches;
+    }
+
+    private boolean matchesProductGender(ClothingItem item, List<Keyword> genderKeywords) {
+        Set<String> evidence = productGenderEvidence(item);
+        for (String option : genderOptions(genderKeywords)) {
+            if (evidence.contains(option)) return true;
+        }
+        return false;
+    }
+
+    private Set<String> productGenderEvidence(ClothingItem item) {
+        Set<String> evidence = new LinkedHashSet<>();
+        if (item == null || item.getProduct() == null) return evidence;
+        Product product = item.getProduct();
+        String field = canonicalGender(product.getGender());
+        if ("男裝".equals(field) || "女裝".equals(field) || "中性款".equals(field)) {
+            evidence.add(field);
+        }
+        evidence.addAll(genderEvidenceFromText(product.getSearchText()));
+        return evidence;
+    }
+
+    private Set<String> genderEvidenceFromText(String text) {
+        Set<String> evidence = new LinkedHashSet<>();
+        if (containsAnySearchTerm(
+                text, List.of("男裝", "男款", "男士", "男生", "men", "men's", "mens", "menswear", "male"))) {
+            evidence.add("男裝");
+        }
+        if (containsAnySearchTerm(
+                text, List.of("女裝", "女款", "女士", "女生", "women", "women's", "womens", "womenswear", "female"))) {
+            evidence.add("女裝");
+        }
+        if (containsAnySearchTerm(
+                text, List.of("中性款", "中性穿搭", "中性服飾", "unisex", "gender-neutral", "gender neutral"))) {
+            evidence.add("中性款");
+        }
+        return evidence;
+    }
+
+    private boolean hasKindEvidence(ClothingItem item, Keyword requestedKind) {
+        if (item == null || item.getProduct() == null || requestedKind == null) return false;
+        Product product = item.getProduct();
+        for (String actual : product.getAttribute("種類")) {
+            if (kindMatches(actual, requestedKind.getName())) return true;
+        }
+        return kindTextMatches(product.getSearchText(), requestedKind.getName());
+    }
+
+    private boolean kindMatches(String actual, String requested) {
+        String value = Keyword.canonicalName(actual);
+        String query = Keyword.canonicalName(requested);
+        if (value.equalsIgnoreCase(query)) return true;
+        if ("裙裝".equals(query)) {
+            return List.of("長裙", "短裙").contains(value);
+        }
+        if ("褲裝".equals(query)) {
+            return List.of("寬褲", "牛仔褲", "休閒褲").contains(value);
+        }
+        if ("下身".equals(query)) {
+            return List.of("長裙", "短裙", "裙裝", "寬褲", "牛仔褲", "休閒褲", "褲裝")
+                    .contains(value);
+        }
+        return false;
+    }
+
+    private boolean kindTextMatches(String text, String requestedKind) {
+        String kind = Keyword.canonicalName(requestedKind);
+        if ("裙裝".equals(kind)) {
+            return containsAnySearchTerm(
+                    text, List.of("裙裝", "長裙", "短裙", "裙子", "skirt", "skirts"));
+        }
+        if ("褲裝".equals(kind)) {
+            return containsAnySearchTerm(text,
+                    List.of("褲裝", "寬褲", "牛仔褲", "休閒褲", "褲子", "pants", "trousers"));
+        }
+        return containsSearchTerm(text, kind);
+    }
+
+    private boolean containsAnySearchTerm(String text, List<String> terms) {
+        for (String term : terms) {
+            if (containsSearchTerm(text, term)) return true;
+        }
+        return false;
     }
 
     private boolean isUnknownAttribute(String type, List<String> attributes) {
@@ -1282,35 +1578,54 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
         for (Article article : articles) {
             if (article == null) continue;
-            if (!isFashionArticle(article)) continue;
-            String text = (article.getTitle() + " " + article.getSummary()).toLowerCase(Locale.ROOT);
-            boolean matchesStyles = true;
-            if (keywords != null) {
-                for (Keyword keyword : keywords) {
-                    if (keyword == null || !"風格".equals(keyword.getType())) continue;
-                    boolean found = false;
-                    for (String registeredTerm : Keyword.getRegisteredTerms()) {
-                        Keyword candidate = new Keyword(registeredTerm);
-                        if ("風格".equals(candidate.getType())
-                                && candidate.getName().equalsIgnoreCase(keyword.getName())
-                                && text.contains(registeredTerm.toLowerCase(Locale.ROOT))) {
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found) {
-                        matchesStyles = false;
-                        break;
-                    }
-                }
-            }
-            if (matchesStyles && matchesColorFilters(article, keywords)) {
-                article.setRelevanceScore(articleRelevanceScore(article, keywords));
-                matches.add(article);
+            Article candidate = copyArticle(article);
+            if (!isFashionArticle(candidate)) continue;
+            String text = candidate.getTitle() + " " + candidate.getSummary();
+            if (matchesArticleGender(candidate, keywords)
+                    && matchesArticleStyles(text, keywords)
+                    && articleKindMatches(text, keywords)
+                    && matchesColorFilters(candidate, keywords)) {
+                candidate.setRelevanceScore(articleRelevanceScore(candidate, keywords));
+                matches.add(candidate);
             }
         }
         matches.sort(Comparator.comparingDouble(Article::getRelevanceScore).reversed());
         return matches;
+    }
+
+    private boolean matchesArticleGender(Article article, List<Keyword> keywords) {
+        List<Keyword> requested = keywordsByType(keywords, "性別");
+        if (requested.isEmpty()) return true;
+        String text = article.getTitle() + " " + article.getSummary();
+        Set<String> evidence = genderEvidenceFromText(text);
+        boolean femaleFashionEvidence = article.hasFemaleFashionEvidence()
+                || htmlHandler.hasFemaleFashionEvidence(
+                        article.getTitle(), article.getSummary());
+        if (femaleFashionEvidence) {
+            evidence.add("女裝");
+        } else {
+            evidence.remove("女裝");
+        }
+        for (String option : genderOptions(requested)) {
+            if (evidence.contains(option)) return true;
+        }
+        return false;
+    }
+
+    private boolean matchesArticleStyles(String text, List<Keyword> keywords) {
+        for (Keyword style : keywordsByType(keywords, "風格")) {
+            if (!containsStyleTerm(text, style)) return false;
+        }
+        return true;
+    }
+
+    private boolean articleKindMatches(String text, List<Keyword> keywords) {
+        List<Keyword> kinds = keywordsByType(keywords, "種類");
+        if (kinds.isEmpty()) return true;
+        for (Keyword kind : kinds) {
+            if (kindTextMatches(text, kind.getName())) return true;
+        }
+        return false;
     }
 
     private boolean matchesColorFilters(Article article, List<Keyword> keywords) {

@@ -8,6 +8,7 @@ public class Article {
     private String imageUrl;
     private String relatedType;
     private double relevanceScore;
+    private boolean femaleFashionEvidence;
 
     public Article(String title, String url, String summary) {
         this.title = title != null ? title : "";
@@ -17,6 +18,7 @@ public class Article {
         this.imageUrl = "";
         this.relatedType = "";
         this.relevanceScore = 0.0;
+        this.femaleFashionEvidence = false;
     }
 
     public String getTitle() { return title; }
@@ -35,5 +37,9 @@ public class Article {
     public void setRelevanceScore(double relevanceScore) {
         this.relevanceScore = Double.isFinite(relevanceScore) && relevanceScore > 0
                 ? relevanceScore : 0.0;
+    }
+    public boolean hasFemaleFashionEvidence() { return femaleFashionEvidence; }
+    public void setFemaleFashionEvidence(boolean femaleFashionEvidence) {
+        this.femaleFashionEvidence = femaleFashionEvidence;
     }
 }

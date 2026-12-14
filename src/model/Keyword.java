@@ -56,7 +56,9 @@ public class Keyword {
         register("女裝", 5.0, "性別");
         register("男裝", 5.0, "性別");
         register("中性款", 5.0, "性別");
-        register("Unisex", 5.0, "性別");
+        registerCanonical("Unisex", "中性款", 5.0, "性別");
+        registerCanonical("中性穿搭", "中性款", 5.0, "性別");
+        registerCanonical("中性服飾", "中性款", 5.0, "性別");
 
         // 服裝種類 (W = 4)
         register("上衣", 4.0, "種類");
@@ -69,13 +71,21 @@ public class Keyword {
         register("襯衫", 4.0, "種類");
         register("長裙", 4.0, "種類");
         register("短裙", 4.0, "種類");
+        register("裙裝", 4.0, "種類");
         register("牛仔褲", 4.0, "種類");
         register("休閒褲", 4.0, "種類");
+        register("褲裝", 4.0, "種類");
         register("T恤", 4.0, "種類");
         register("針織衫", 4.0, "種類");
         register("連帽衫", 4.0, "種類");
         register("大衣", 4.0, "種類");
         register("夾克", 4.0, "種類");
+        registerCanonical("dress", "洋裝", 4.0, "種類");
+        registerCanonical("dresses", "洋裝", 4.0, "種類");
+        registerCanonical("skirt", "裙裝", 4.0, "種類");
+        registerCanonical("skirts", "裙裝", 4.0, "種類");
+        registerCanonical("pants", "褲裝", 4.0, "種類");
+        registerCanonical("trousers", "褲裝", 4.0, "種類");
 
         // 穿搭風格 (W = 3)
         register("韓系", 3.0, "風格");
@@ -213,8 +223,9 @@ public class Keyword {
         if (name == null) return "";
         String trimmed = name.trim();
         String normalized = trimmed.toLowerCase(Locale.ROOT);
-        if (SYNONYMS.containsKey(normalized)) {
-            return "歌德風";
+        String canonical = SYNONYMS.get(normalized);
+        if (canonical != null) {
+            return REGISTERED_TERMS.getOrDefault(canonical, canonical);
         }
         return trimmed;
     }

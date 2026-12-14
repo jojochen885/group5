@@ -73,6 +73,16 @@ public class HTMLHandler {
                     + "(?<![a-z0-9])(?:fashion|clothing|apparel|clothes|outfit(?:s)?|styling|"
                     + "style|wardrobe|wear|trend(?:s)?|look(?:s)?|lookbook|配色|"
                     + "what\\s+to\\s+wear|how\\s+to\\s+wear)(?![a-z0-9]))");
+    private static final Pattern FEMALE_AUDIENCE_TERM = Pattern.compile(
+            "(?iu)(?:女裝|女款|女士|女生|女性|女孩|女童|"
+                    + "(?<![a-z0-9])(?:women(?:['’]s)?|womens(?:wear)?|woman|girls?|female|feminine)(?![a-z0-9]))");
+    private static final Pattern FEMALE_FASHION_CONTEXT = Pattern.compile(
+            "(?iu)(?:女裝|女款|服裝|服饰|服飾|衣服|衣著|穿搭|搭配|穿衣|造型|時尚|"
+                    + "洋裝|連身裙|裙子?|裙裝|上衣|襯衫|T恤|外套|工裝|褲子?|褲裝|配件|"
+                    + "(?<![a-z0-9])(?:fashion|clothing|apparel|outfit(?:s)?|styling|wear|"
+                    + "dress(?:es)?|skirts?|tops?|shirts?|pants|trousers)(?![a-z0-9]))");
+    private static final Pattern FEMALE_EVIDENCE_SENTENCE_SPLIT =
+            Pattern.compile("[。！？.!?;；\\n]+");
     private static final Pattern FASHION_DOMAIN_TERM = Pattern.compile(
             "(?iu)(?:服裝|服饰|服飾|衣服|衣著|穿搭|ファッション|服装|洋服|衣装|패션|의상|"
                     + "(?<![a-z0-9])(?:fashion|clothing|apparel|clothes|outfit(?:s)?|wardrobe|wear)"
@@ -718,6 +728,8 @@ public class HTMLHandler {
         article.setSource(hostOf(fetched.getFinalUrl()));
         article.setImageUrl(extractImageUrl(html, fetched.getFinalUrl()));
         article.setRelatedType(pageType == PageType.CATEGORY ? "分類頁" : "穿搭文章");
+        article.setFemaleFashionEvidence(
+                hasFemaleFashionEvidence(pageTitle, body));
         return article;
     }
 
@@ -1375,6 +1387,19 @@ public class HTMLHandler {
 
     public boolean isFashionRelatedContent(String url, String title, String content) {
         return isFashionRelatedContent(url, title, content, false);
+    }
+
+    public boolean hasFemaleFashionEvidence(String title, String content) {
+        String text = Normalizer.normalize(
+                (title == null ? "" : title) + " " + (content == null ? "" : content),
+                Normalizer.Form.NFKC);
+        for (String sentence : FEMALE_EVIDENCE_SENTENCE_SPLIT.split(text)) {
+            if (FEMALE_AUDIENCE_TERM.matcher(sentence).find()
+                    && FEMALE_FASHION_CONTEXT.matcher(sentence).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean isColorRelevantContent(

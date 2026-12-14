@@ -45,15 +45,15 @@ public class StyleSearchTest {
         assert scoreFor(koreanFemale, "/product/unclassified-women")
                         < scoreFor(koreanFemale, "/product/korean-black")
                 : "Missing style metadata should lower confidence rather than outrank confirmed style evidence";
-        assert tavilySearcher.calls.get() == 1
-                : "The first style query should fetch one candidate set";
+        assert tavilySearcher.calls.get() == 10
+                : "Style and gender intents should use separate bounded candidate sets";
 
         SearchResponse koreanFemaleBlack = manager.searchFromWeb("韓系 女裝 黑色", 10);
         assert hasProduct(koreanFemaleBlack, "/product/korean-black")
                 : "Adding a matching color should retain the Korean product";
         assert !hasProduct(koreanFemaleBlack, "/product/japanese-white")
                 : "Adding conditions must not admit a nonmatching style";
-        assert tavilySearcher.calls.get() == 1
+        assert tavilySearcher.calls.get() == 10
                 : "Adding a color filter should reuse the same candidate set";
 
         SearchResponse japanese = manager.searchFromWeb("日系", 10);
@@ -79,8 +79,8 @@ public class StyleSearchTest {
                 : "NET should keep the product whose parsed brand matches NET";
         assert !hasProduct(net, "/product/unclassified-women")
                 : "A brand query must exclude products without matching brand evidence";
-        assert tavilySearcher.calls.get() == 4
-                : "Style aliases and attribute refinements should reuse their candidate sets";
+        assert tavilySearcher.calls.get() == 26
+                : "Style aliases and attribute refinements should reuse matching candidate sets";
     }
 
     private static boolean hasProduct(SearchResponse response, String path) {

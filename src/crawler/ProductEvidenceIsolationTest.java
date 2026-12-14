@@ -182,7 +182,7 @@ public class ProductEvidenceIsolationTest {
                 line = String.join("\t", java.util.Arrays.copyOf(fields, fields.length - 1));
             }
             versionOneLines.add(line.replaceFirst(
-                    "^WEAR-FINDER-CACHE\\t2$", "WEAR-FINDER-CACHE\t1"));
+                    "^WEAR-FINDER-CACHE\\t3$", "WEAR-FINDER-CACHE\t1"));
         }
         Files.write(cacheFile, versionOneLines, StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(cacheFile);
@@ -199,8 +199,8 @@ public class ProductEvidenceIsolationTest {
         SearchResponse response = manager.searchFromWeb("工裝", 10);
         assert response.getResults().isEmpty()
                 : "A cache hit must not rank legacy product evidence";
-        assert searcher.calls == 1
-                : "The rejected legacy product must not bypass normal candidate retrieval";
+        assert searcher.calls == 5
+                : "A rejected legacy product must fall through to bounded style candidate retrieval";
         assert java.util.Arrays.equals(before, Files.readAllBytes(cacheFile))
                 : "Filtering legacy evidence must not delete or rewrite the cache";
     }
