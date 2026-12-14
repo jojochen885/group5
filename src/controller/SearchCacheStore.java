@@ -19,6 +19,7 @@ import java.util.Map;
 public class SearchCacheStore {
     private static final String HEADER_V1 = "WEAR-FINDER-CACHE\t1";
     private static final String HEADER_V2 = "WEAR-FINDER-CACHE\t2";
+    private static final String HEADER_V3 = "WEAR-FINDER-CACHE\t3";
     private static final char LIST_SEPARATOR = '\u001f';
 
     private final Path file;
@@ -40,11 +41,15 @@ public class SearchCacheStore {
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             if (lines.isEmpty()
                     || (!HEADER_V1.equals(lines.get(0))
-                            && !HEADER_V2.equals(lines.get(0)))) {
+                            && !HEADER_V2.equals(lines.get(0))
+                            && !HEADER_V3.equals(lines.get(0)))) {
                 System.err.println("[SearchCacheStore] Unsupported or empty cache file: " + file);
                 return cache;
             }
-            parseLines(lines, cache, HEADER_V2.equals(lines.get(0)));
+            String header = lines.get(0);
+            parseLines(lines, cache,
+                    HEADER_V2.equals(header) || HEADER_V3.equals(header),
+                    HEADER_V3.equals(header));
         } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println("[SearchCacheStore] Could not load cache " + file + ": " + e.getMessage());
             cache.clear();
@@ -53,7 +58,10 @@ public class SearchCacheStore {
     }
 
     private void parseLines(
-            List<String> lines, Map<String, SearchResponse> cache, boolean hasEvidenceFlag) {
+            List<String> lines,
+            Map<String, SearchResponse> cache,
+            boolean hasEvidenceFlag,
+            boolean hasArticleContent) {
         String key = null;
         List<String> relatedKeywords = null;
         List<ClothingItem> results = null;
@@ -81,11 +89,14 @@ public class SearchCacheStore {
                     break;
                 case "A":
                     requireEntry(key, articles, lineNumber);
-                    requireFieldCount(fields, 7);
+                    requireFieldCount(fields, hasArticleContent ? 8 : 7);
                     Article article = new Article(decode(fields[1]), decode(fields[2]), decode(fields[3]));
                     article.setSource(decode(fields[4]));
                     article.setImageUrl(decode(fields[5]));
                     article.setRelatedType(decode(fields[6]));
+                    if (hasArticleContent) {
+                        article.setContent(decode(fields[7]));
+                    }
                     articles.add(article);
                     break;
                 case "I":
@@ -196,7 +207,7 @@ public class SearchCacheStore {
             Files.createDirectories(directory);
             temporaryFile = Files.createTempFile(directory, "search-cache-", ".tmp");
             List<String> lines = new ArrayList<>();
-            lines.add(HEADER_V2);
+            lines.add(HEADER_V3);
             for (Map.Entry<String, SearchResponse> entry : cache.entrySet()) {
                 appendResponse(lines, entry.getKey(), entry.getValue());
             }
@@ -231,7 +242,8 @@ public class SearchCacheStore {
         for (Article article : response.getArticles()) {
             lines.add("A\t" + encode(article.getTitle()) + "\t" + encode(article.getUrl()) + "\t"
                     + encode(article.getSummary()) + "\t" + encode(article.getSource()) + "\t"
-                    + encode(article.getImageUrl()) + "\t" + encode(article.getRelatedType()));
+                    + encode(article.getImageUrl()) + "\t" + encode(article.getRelatedType()) + "\t"
+                    + encode(article.getContent()));
         }
         for (ClothingItem item : response.getResults()) {
             lines.add("I\t" + encode(item.getName()) + "\t" + encode(item.getUrl()) + "\t"

@@ -465,8 +465,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
     List<String> relatedKeywords = relatedKeywords(rawInput, ranked);
     SearchResponse response = new SearchResponse(
             ranked, relatedKeywords, filterCandidateArticles(articles, keywords), false);
-    articles = new ArrayList<>(response.getArticles());
-    for (Article article : articles) {
+    List<Article> filteredArticles = new ArrayList<>(response.getArticles());
+    for (Article article : filteredArticles) {
         System.out.println("[Rank] 文章=\"" + article.getTitle()
                 + "\" URL=\"" + article.getUrl()
                 + "\" 類型=文章 分數=" + article.getRelevanceScore());
@@ -480,7 +480,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             + "；文章解析成功=" + articleParsedCount
             + "；篩選排除=" + filteredCount
             + "；最終商品=" + ranked.size()
-            + "；最終文章=" + articles.size());
+            + "；最終文章=" + filteredArticles.size());
 
     if (productParsedCount > 0 || articleParsedCount > 0) {
         candidateCache.put(candidateKey, new CandidateSnapshot(webTree, articles));
@@ -490,7 +490,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
     }
 
-    if (!ranked.isEmpty() || !articles.isEmpty()) {
+    if (!ranked.isEmpty() || !filteredArticles.isEmpty()) {
         searchCache.put(cacheKey, copyResponse(response, false));
         searchCacheTime.put(cacheKey, System.currentTimeMillis());
 
@@ -940,6 +940,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             if (!isNavigableProductUrl(article.getUrl()) || !isFashionArticle(article)) continue;
             Article copy = new Article(
                     article.getTitle(), article.getUrl(), article.getSummary());
+            copy.setContent(article.getContent());
             copy.setSource(article.getSource());
             copy.setImageUrl(article.getImageUrl());
             copy.setRelatedType(article.getRelatedType());
@@ -1280,6 +1281,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         if (articles == null) {
             return matches;
         }
+        List<String> requestedKinds = requestedArticleKinds(keywords);
         for (Article article : articles) {
             if (article == null) continue;
             if (!isFashionArticle(article)) continue;
@@ -1304,13 +1306,79 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                     }
                 }
             }
-            if (matchesStyles && matchesColorFilters(article, keywords)) {
+            if (matchesStyles
+                    && matchesArticleKind(article, requestedKinds)
+                    && matchesColorFilters(article, keywords)) {
                 article.setRelevanceScore(articleRelevanceScore(article, keywords));
                 matches.add(article);
             }
         }
         matches.sort(Comparator.comparingDouble(Article::getRelevanceScore).reversed());
         return matches;
+    }
+
+    private List<String> requestedArticleKinds(List<Keyword> keywords) {
+        List<String> kinds = new ArrayList<>();
+        if (keywords == null) {
+            return kinds;
+        }
+        for (int i = 0; i < keywords.size(); i++) {
+            Keyword keyword = keywords.get(i);
+            if (keyword == null) continue;
+            if ("種類".equals(keyword.getType())) {
+                kinds.add(keyword.getName());
+                continue;
+            }
+
+            // "工裝褲" is tokenized as the style "工裝" plus the unregistered suffix "褲".
+            if ("褲".equals(keyword.getName()) && i > 0) {
+                Keyword previous = keywords.get(i - 1);
+                if (previous != null
+                        && "風格".equals(previous.getType())
+                        && previous.getName().contains("工裝")) {
+                    kinds.add("工裝褲");
+                }
+            }
+        }
+        return kinds;
+    }
+
+    private boolean matchesArticleKind(Article article, List<String> requestedKinds) {
+        if (requestedKinds == null || requestedKinds.isEmpty()) {
+            return true;
+        }
+        String title = article.getTitle() == null ? "" : article.getTitle();
+        String summary = article.getSummary() == null ? "" : article.getSummary();
+        String content = article.getContent() == null ? "" : article.getContent();
+        String summaryBody = removeFirstTitleOccurrence(summary, title);
+        String articleBody = removeFirstTitleOccurrence(content, title);
+        String allArticleText = title + " " + summaryBody + " " + articleBody;
+        String bodyText = summaryBody + " " + articleBody;
+        for (String kind : requestedKinds) {
+            boolean titleOrBodyMentionsKind = containsSearchTerm(allArticleText, kind);
+            boolean bodyConfirmsKind = containsSearchTerm(bodyText, kind);
+            if (titleOrBodyMentionsKind && bodyConfirmsKind) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String removeFirstTitleOccurrence(String text, String title) {
+        if (text == null || text.isBlank() || title == null || title.isBlank()) {
+            return text == null ? "" : text;
+        }
+        int titleStart = -1;
+        for (int i = 0; i <= text.length() - title.length(); i++) {
+            if (text.regionMatches(true, i, title, 0, title.length())) {
+                titleStart = i;
+                break;
+            }
+        }
+        if (titleStart < 0) {
+            return text;
+        }
+        return text.substring(0, titleStart) + text.substring(titleStart + title.length());
     }
 
     private boolean matchesColorFilters(Article article, List<Keyword> keywords) {

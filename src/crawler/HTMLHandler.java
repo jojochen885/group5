@@ -715,6 +715,7 @@ public class HTMLHandler {
         }
 
         Article article = new Article(pageTitle, fetched.getFinalUrl(), summary);
+        article.setContent(body);
         article.setSource(hostOf(fetched.getFinalUrl()));
         article.setImageUrl(extractImageUrl(html, fetched.getFinalUrl()));
         article.setRelatedType(pageType == PageType.CATEGORY ? "分類頁" : "穿搭文章");

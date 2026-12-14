@@ -181,8 +181,11 @@ public class ProductEvidenceIsolationTest {
                 String[] fields = line.split("\t", -1);
                 line = String.join("\t", java.util.Arrays.copyOf(fields, fields.length - 1));
             }
-            versionOneLines.add(line.replaceFirst(
-                    "^WEAR-FINDER-CACHE\\t2$", "WEAR-FINDER-CACHE\t1"));
+            if (line.equals("WEAR-FINDER-CACHE\t2")
+                    || line.equals("WEAR-FINDER-CACHE\t3")) {
+                line = "WEAR-FINDER-CACHE\t1";
+            }
+            versionOneLines.add(line);
         }
         Files.write(cacheFile, versionOneLines, StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(cacheFile);
