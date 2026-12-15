@@ -46,6 +46,10 @@ public class HTMLHandler {
             "(?i)(?:/(?:category|categories|collection|collections|categorylist|search)(?:/|[.?#]|$))");
     private static final Pattern ARTICLE_URL = Pattern.compile(
             "(?i)/(?:article|news|story|magazine|blog)(?:/|[.?#]|$)");
+    // 評價／討論／商品清單頁不是單一商品頁，即使頁面錯放 Product 結構化資料也不得當成商品。
+    private static final Pattern REVIEW_LISTING_TITLE = Pattern.compile(
+            "(?iu)(?:商品評價|商品評論|評價列表|評論列表|全部評價|所有評價|" 
+                    + "customer\\s+reviews?|product\\s+reviews?|review\\s+list)");
     private static final Pattern JSON_LD_SCRIPT = Pattern.compile(
             "(?is)<script\\b(?=[^>]*type=[\"']application/ld\\+json[\"'])[^>]*>(.*?)</script>");
     private static final Pattern JSON_LD_PRODUCT_TYPE = Pattern.compile(
@@ -754,7 +758,8 @@ public class HTMLHandler {
         if (ARTICLE_URL.matcher(url).find() || hasJsonLdType(html, "Article|NewsArticle|BlogPosting")) {
             return PageType.ARTICLE;
         }
-        if (isCategoryPageUrl(url) || hasJsonLdType(html, "ItemList|CollectionPage|SearchResultsPage")) {
+        if (isCategoryPageUrl(url) || hasJsonLdType(html, "ItemList|CollectionPage|SearchResultsPage")
+                || REVIEW_LISTING_TITLE.matcher(pageTitle).find()) {
             return PageType.CATEGORY;
         }
 
@@ -942,8 +947,11 @@ public class HTMLHandler {
         if (title.isBlank()) {
             return null;
         }
+        // 商品介紹只採用該商品自己的結構化欄位／商品欄位；不可用整頁 API 文字補成介紹，
+        // 因為 API 文字可能混入推薦商品、導覽或其他商品資料。
         String description = metadata.description;
-        if (description.isBlank() && !apiText.isBlank()) {
+        // GU／UNIQLO 的專屬商品 API 回傳的是該商品代碼的欄位，可作為可信的商品介紹來源。
+        if (description.isBlank() && isKnownProductApiUrl(pageUrl)) {
             description = apiText;
         }
         String imageUrl = firstNonBlank(metadata.imageUrl,
@@ -1013,9 +1021,12 @@ public class HTMLHandler {
         // A product-looking URL that redirects to a homepage/article must not inherit
         // the original URL's product identity or Tavily snippet evidence. A canonical
         // product URL with sparse dynamic HTML may still use the verified text fallback.
-        if (!effectiveUrl.equalsIgnoreCase(url)) {
-            PageType finalPageType = classifyPage(effectiveUrl, fetched.getHtml());
-            if (finalPageType == PageType.BRAND_HOME || finalPageType == PageType.ARTICLE) return null;
+        if (!fetched.isSuccess() || fetched.getHtml().isBlank()) return null;
+        // 無論是否發生 redirect，都以最後實際頁面判斷；分類／評價頁不得沿用原網址的商品外觀。
+        PageType finalPageType = classifyPage(effectiveUrl, fetched.getHtml());
+        if (finalPageType == PageType.BRAND_HOME || finalPageType == PageType.ARTICLE
+                || finalPageType == PageType.CATEGORY) {
+            return null;
         }
 
         String title = cleanProductValue(fallbackTitle);
@@ -1031,7 +1042,9 @@ public class HTMLHandler {
                 gender == null || gender.isBlank() ? inferGender(url, text) : gender,
                 category == null || category.isBlank() ? "未分類" : category);
         product.setTitle(title);
-        product.setDescription(fallbackText == null ? "" : fallbackText);
+        // A 規格：商品名稱與網址可確認時保留商品；沒有可靠商品專屬介紹就留空，
+        // 由 UI 顯示「尚無商品介紹」，不把整頁文字塞進 description。
+        product.setDescription("");
         product.setBrand(inferBrand(host, text));
         product.setSource(host);
         product.setSubCategory(inferSubCategory(text, category));

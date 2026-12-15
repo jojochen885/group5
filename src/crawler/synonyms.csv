@@ -11,7 +11,7 @@
 # --- 性別客群 ---
 性別,女裝,women,womens,woman,ladies,lady,female,girl,女生,女子,女款,女装
 性別,男裝,men,mens,man,male,boy,gentleman,gentlemen,男生,男子,男款,男装
-性別,中性,unisex,genderless,男女同款,男女皆宜,中性款
+性別,中性,unisex,genderless,男女同款,男女皆宜,中性款,中性穿搭,中性服飾
 性別,童裝,kids,children,child,baby,toddler,infant,兒童,小孩,嬰兒,幼童,兒童款,童装
 性別,男童裝,boys,男童,男孩,小男孩
 性別,女童裝,girls,女童,女孩,小女孩
@@ -20,7 +20,7 @@
 種類,上身,tops,top,上衣,上半身,上裝
 種類,襯衫,shirt,shirts,blouse,襯衣,翻領衫,衬衫
 種類,T恤,t-shirt,tshirt,tee,tees,白T,素T
-種類,針織衫,sweater,knitwear,pullover,毛衣,针织衫
+種類,針織衫,sweater,knitwear,pullover,针织衫
 種類,衛衣,sweatshirt,大學T,卫衣
 種類,連帽衫,hoodie,hooded sweatshirt,hooded top,帽T,連帽上衣,连帽衫
 種類,背心,vest,tank,camisole,無袖,小可愛
@@ -29,6 +29,7 @@
 種類,短袖,short sleeve,短袖上衣,短袖T恤
 種類,長袖,long sleeve,長袖上衣,長袖T恤
 種類,Polo衫,polo shirt,polo,短袖polo,長袖polo
+種類,冬衣,毛衣,cardigan,turtleneck
 
 # --- 下身 ---
 種類,下身,bottoms,bottom,下半身,下裝
@@ -37,18 +38,18 @@
 種類,西裝褲,slacks,dress pants,正裝褲
 種類,緊身褲,skinny pants,skinny jeans,緊身牛仔褲,貼身褲
 種類,瑜珈褲,yoga pants,leggings,緊身運動褲
-種類,運動褲,sweatpants,joggers,track pants
+種類,運動褲,joggers,track pants
 種類,休閒褲,casual pants,casual trousers,lounge pants,居家褲
-種類,棉褲,joggers,sweatpants
+種類,棉褲,sweatpants
 種類,褲裙,skort,skirted shorts,裙褲,裙式短褲
-種類,褲子,pants,trousers,褲裝,裤子
+種類,褲裝,pants,trousers,褲子,裤子
 種類,長褲,long pants,長褲子,长裤
 種類,短褲,shorts,熱褲,五分褲,短裤
 種類,直筒褲,straight pants,straight leg pants
 種類,彎刀褲,carrot pants,tapered pants
 種類,長裙,maxi skirt,long skirt,midi skirt
 種類,短裙,mini skirt,short skirt
-種類,裙子,skirt,裙裝,百褶裙,A字裙,半身裙,過膝裙
+種類,裙裝,skirt,skirts,裙子,百褶裙,A字裙,半身裙,過膝裙
 種類,洋裝,dress,dresses,連身裙,連衣裙,连衣裙,洋装
 
 # --- 套裝 ---
@@ -56,7 +57,7 @@
 種類,商務正裝,business suit,formal suit,西裝套裝,西裝組合,西裝
 
 # --- 外套 ---
-種類,外套,jacket,coat,outerwear
+種類,外套,jacket,coat,outerwear,夾克
 種類,風衣,trench coat,windbreaker,防風外套
 種類,大衣,overcoat
 種類,西裝外套,blazer,suit jacket,西外
@@ -74,15 +75,17 @@
 種類,項鍊,necklace
 種類,耳環,earrings,ear cuff,耳骨夾,耳釘,耳針,耳墜
 種類,手環,bracelets,手鍊
+種類,手套,gloves,mittens
+種類,圍巾,scarf,shawl,披肩
 
 # --- 階層（父類別包含子類別） ---
-階層,上身,襯衫,T恤,針織衫,衛衣,連帽衫,背心,短袖,長袖,Polo衫
+階層,上身,襯衫,T恤,針織衫,衛衣,連帽衫,背心,短袖,長袖,Polo衫,冬衣
 階層,下身,褲子,裙子
 階層,褲子,牛仔褲,寬褲,西裝褲,緊身褲,瑜珈褲,運動褲,休閒褲,棉褲,褲裙,長褲,短褲,直筒褲,彎刀褲
 階層,裙子,長裙,短裙,褲裙
 階層,外套,風衣,大衣,西裝外套,開衫,羽絨服
 階層,套裝,商務正裝
-階層,配件,包包,帽子,鞋子,皮帶,圍巾,領帶,項鍊,耳環,手環
+階層,配件,包包,帽子,鞋子,皮帶,圍巾,領帶,項鍊,耳環,手環,手套,圍巾
 
 # --- 風格 ---
 風格,夏季,summer,hot season,夏天,炎熱季節
@@ -154,16 +157,18 @@
 材質,排汗,moisture-wicking,sweat-wicking,排汗材質
 
 # --- 尺寸 ---
+尺寸,XS,x-small
 尺寸,S,small
 尺寸,M,medium
 尺寸,L,large
 尺寸,XL,x-large,extra large
 尺寸,XXL,2xl,2x-large,3xl,double extra large,plus size,大尺碼
+尺寸,OL
 尺寸,Oversized
 尺寸,FREE,free size,均碼,單一尺寸
 
 # --- 品牌（只列專案用到的站: 只有UNIQLO、GU、AIR SPACE這三個要寫在權重表） ---
-品牌,UNIQLO,優衣庫
+品牌,UNIQLO,uniqlo,優衣庫
 品牌,GU
 品牌,AIR SPACE,airspace
 品牌,lativ
@@ -178,7 +183,7 @@
 通路,Dcard穿搭板,dcard,Dcard穿搭
 
 # --- 服飾核心屬性 ---
-核心屬性,穿搭,outfit,ootd,styling,lookbook,搭配
+核心屬性,穿搭,outfit,ootd,OOTD,styling,lookbook,搭配,穿甚麼,穿什麼
 核心屬性,服飾,服裝,clothing,apparel,fashion,衣服
 核心屬性,新品,new arrival,new arrivals,新款,上新
-核心屬性,網購,online shopping,線上購物,購物網站
+核心屬性,網購,online shopping,線上購物,購物網站,購物,買衣服,哪裡買

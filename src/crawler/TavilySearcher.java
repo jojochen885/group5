@@ -66,7 +66,8 @@ public class TavilySearcher {
             "zeelive.com",
             "beams.tw",
             "www.taiwanren.cc",
-            "taobao.com"
+            "taobao.com",
+            "haowallpaper.com"
     );
 
     private final String apiKey;

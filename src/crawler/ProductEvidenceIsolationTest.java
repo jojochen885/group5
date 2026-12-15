@@ -32,6 +32,8 @@ public class ProductEvidenceIsolationTest {
             verifySharedParentEvidenceDoesNotScoreChildren(temporaryDirectory);
             verifyDuplicateDescriptionIsCountedOnce();
             verifyPageTypesAndCategoryResults();
+            verifyReviewListingIsNotAProduct();
+            verifyMissingDescriptionStaysEmpty();
             verifyLegacyCacheEvidenceIsRejected(temporaryDirectory);
             System.out.println("Product evidence isolation checks passed.");
         } finally {
@@ -159,6 +161,36 @@ public class ProductEvidenceIsolationTest {
                 && parsed.getColor().contains("深藍")
                 && parsed.getMaterial().contains("棉質")
                 : "Structured product properties should remain searchable";
+    }
+
+
+    private static void verifyReviewListingIsNotAProduct() {
+        FixtureHTMLHandler html = new FixtureHTMLHandler();
+        String reviewUrl = "https://justonemall.tw/board/商品評價/4/";
+        String reviewHtml = "<html><head><title>商品評價</title>"
+                + "<meta property=\"og:type\" content=\"product\"></head>"
+                + "<body><h1>商品評價</h1>商品評價列表與使用者評論。"
+                + "<script type=\"application/ld+json\">"
+                + "{\"@type\":\"Product\",\"name\":\"不相關的商品名稱\"}"
+                + "</script></body></html>";
+        html.pages.put(reviewUrl, reviewHtml);
+
+        assert html.classifyPage(reviewUrl, reviewHtml) == HTMLHandler.PageType.CATEGORY
+                : "A product-review listing must not be classified as a single product";
+        assert html.parseToProduct(reviewUrl, null, null) == null
+                : "A review listing must not create a product card";
+    }
+
+    private static void verifyMissingDescriptionStaysEmpty() {
+        FixtureHTMLHandler html = new FixtureHTMLHandler();
+        String url = "https://shop.example/products/basic-cotton-shirt";
+        html.pages.put(url, "<html><head><title>Basic cotton T-shirt</title></head>"
+                + "<body><h1>Basic cotton T-shirt</h1>女裝上衣，棉質短袖。</body></html>");
+
+        Product product = html.parseToProduct(url, null, null);
+        assert product != null : "A valid product with sparse metadata should be retained";
+        assert product.getDescription().isBlank()
+                : "Missing product-specific description must stay empty instead of using page-wide text";
     }
 
     private static void verifyLegacyCacheEvidenceIsRejected(Path directory) throws IOException {

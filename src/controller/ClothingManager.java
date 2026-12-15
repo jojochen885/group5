@@ -644,7 +644,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         if (product == null && isProductDetailUrl(url)) {
             // Dedicated parser first, then generic HTML/structured-data parsing is already
             // attempted inside HTMLHandler; only product-like URLs get a dynamic text fallback.
-            String fallbackText = scrapeRouter.fetchContent(url, activeSearchContext == null ? "" : activeSearchContext.getQuery());
+            // 備援文字必須來自這個商品網址本身，不使用 Tavily 搜尋摘要，避免把其他頁面的標題／內文配過來。
+            String fallbackText = scrapeRouter.fetchPageContent(url);
             String fallbackTitle = titleFromContent(fallbackText);
             product = htmlHandler.parseToProductWithFallback(
                     url, null, null, fallbackTitle, fallbackText);

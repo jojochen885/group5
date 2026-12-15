@@ -1,5 +1,11 @@
 package ui;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.net.URL;
+import java.net.URLConnection;
+import java.io.InputStream;
+
 import controller.SearchResponse;
 import controller.CategorySearchResponse;
 import model.Keyword;
@@ -38,6 +44,19 @@ public class MainFrame extends JFrame {
     private JButton outfitTabButton;
     private JButton shoppingTabButton;
     private JButton allTabButton;
+    private JButton myOutfitTabButton;
+    private JButton topOutfitTabButton;
+    private JButton bottomOutfitTabButton;
+    private JButton accessoryOutfitTabButton;
+    private JButton outfitPreviewTabButton;
+    private JPanel myOutfitPanel;
+    private JPanel myOutfitCardsContainer;
+    private java.awt.CardLayout myOutfitCardLayout;
+    private JPanel topOutfitItemsPanel;
+    private JPanel bottomOutfitItemsPanel;
+    private JPanel accessoryOutfitItemsPanel;
+    private JPanel outfitPreviewPanel;
+    private final MyOutfitManager myOutfitManager = new MyOutfitManager();
     private CategorySearchResponse lastCategoryResults;
     private String selectedTab = "all";
     private ClothingUIMediator mediator;
@@ -174,9 +193,11 @@ public class MainFrame extends JFrame {
         outfitTabButton = createTabButton("穿搭 0", "outfit");
         shoppingTabButton = createTabButton("購物 0", "shopping");
         allTabButton = createTabButton("全部 0", "all");
+        myOutfitTabButton = createTabButton("我的穿搭 0", "myfav");
         tabsPanel.add(allTabButton);
         tabsPanel.add(outfitTabButton);
         tabsPanel.add(shoppingTabButton);
+        tabsPanel.add(myOutfitTabButton);
         contentHeader.add(Box.createVerticalStrut(8));
         contentHeader.add(tabsPanel);
 
@@ -192,6 +213,8 @@ public class MainFrame extends JFrame {
         resultCardsContainer.add(allScrollPane, "all");
         resultCardsContainer.add(outfitScrollPane, "outfit");
         resultCardsContainer.add(shoppingScrollPane, "shopping");
+        myOutfitPanel = createMyOutfitPanel();
+        resultCardsContainer.add(myOutfitPanel, "myfav");
 
         bodyContainer.add(contentHeader, BorderLayout.NORTH);
         bodyContainer.add(resultCardsContainer, BorderLayout.CENTER);
@@ -288,7 +311,13 @@ public class MainFrame extends JFrame {
         button.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 2, 0, BG_CREAM),
                 new EmptyBorder(8, 2, 7, 2)));
-        button.addActionListener(e -> selectTab(tabKey));
+        button.addActionListener(e -> {
+            if (tabKey != null && tabKey.startsWith("wardrobe-")) {
+                selectMyOutfitTab(tabKey);
+            } else {
+                selectTab(tabKey);
+            }
+        });
         button.addMouseListener(new MouseAdapter() {
             @Override public void mouseEntered(MouseEvent e) {
                 if (!tabKey.equals(selectedTab)) button.setForeground(TEXT_PRIMARY);
@@ -304,6 +333,7 @@ public class MainFrame extends JFrame {
         if (searchInProgress) return;
         selectedTab = tabKey;
         resultCardLayout.show(resultCardsContainer, tabKey);
+        if ("myfav".equals(tabKey)) selectMyOutfitTab("wardrobe-preview");
         updateTabStyles();
     }
 
@@ -311,6 +341,7 @@ public class MainFrame extends JFrame {
         styleTabButton(allTabButton, "all");
         styleTabButton(outfitTabButton, "outfit");
         styleTabButton(shoppingTabButton, "shopping");
+        styleTabButton(myOutfitTabButton, "myfav");
     }
 
     private void styleTabButton(JButton button, String tabKey) {
@@ -330,6 +361,8 @@ public class MainFrame extends JFrame {
         outfitTabButton.setEnabled(enabled);
         shoppingTabButton.setEnabled(enabled);
         allTabButton.setEnabled(enabled);
+        myOutfitTabButton.setEnabled(enabled);
+        setMyOutfitSubTabsEnabled(enabled);
     }
 
     private void appendKeywordToField(String keyword) {
@@ -423,6 +456,347 @@ public class MainFrame extends JFrame {
             if (outfitScrollPane != null) outfitScrollPane.getVerticalScrollBar().setValue(0);
             if (shoppingScrollPane != null) shoppingScrollPane.getVerticalScrollBar().setValue(0);
         });
+    }
+
+    private JPanel createMyOutfitPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setOpaque(false);
+
+        JPanel subTabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 4));
+        subTabs.setOpaque(false);
+        topOutfitTabButton = createTabButton("上身 0", "wardrobe-top");
+        bottomOutfitTabButton = createTabButton("下身 0", "wardrobe-bottom");
+        accessoryOutfitTabButton = createTabButton("配件 0", "wardrobe-accessory");
+        outfitPreviewTabButton = createTabButton("搭配預覽", "wardrobe-preview");
+        subTabs.add(topOutfitTabButton);
+        subTabs.add(bottomOutfitTabButton);
+        subTabs.add(accessoryOutfitTabButton);
+        subTabs.add(outfitPreviewTabButton);
+        panel.add(subTabs, BorderLayout.NORTH);
+
+        myOutfitCardLayout = new java.awt.CardLayout();
+        myOutfitCardsContainer = new JPanel(myOutfitCardLayout);
+        myOutfitCardsContainer.setOpaque(false);
+
+        topOutfitItemsPanel = createResultPanel();
+        bottomOutfitItemsPanel = createResultPanel();
+        accessoryOutfitItemsPanel = createResultPanel();
+        outfitPreviewPanel = createResultPanel();
+
+        myOutfitCardsContainer.add(wrapResultPanel(topOutfitItemsPanel), "wardrobe-top");
+        myOutfitCardsContainer.add(wrapResultPanel(bottomOutfitItemsPanel), "wardrobe-bottom");
+        myOutfitCardsContainer.add(wrapResultPanel(accessoryOutfitItemsPanel), "wardrobe-accessory");
+        myOutfitCardsContainer.add(wrapResultPanel(outfitPreviewPanel), "wardrobe-preview");
+        panel.add(myOutfitCardsContainer, BorderLayout.CENTER);
+        refreshMyOutfitPanel();
+        return panel;
+    }
+
+    private void setMyOutfitSubTabsEnabled(boolean enabled) {
+        if (topOutfitTabButton != null) topOutfitTabButton.setEnabled(enabled);
+        if (bottomOutfitTabButton != null) bottomOutfitTabButton.setEnabled(enabled);
+        if (accessoryOutfitTabButton != null) accessoryOutfitTabButton.setEnabled(enabled);
+        if (outfitPreviewTabButton != null) outfitPreviewTabButton.setEnabled(enabled);
+    }
+
+    private void updateMyOutfitTabCount() {
+        if (myOutfitTabButton != null) {
+            myOutfitTabButton.setText("我的穿搭 " + myOutfitManager.getTotalCount());
+        }
+        if (topOutfitTabButton != null) topOutfitTabButton.setText("上身 " + myOutfitManager.getCount(MyOutfitManager.Category.TOP));
+        if (bottomOutfitTabButton != null) bottomOutfitTabButton.setText("下身 " + myOutfitManager.getCount(MyOutfitManager.Category.BOTTOM));
+        if (accessoryOutfitTabButton != null) accessoryOutfitTabButton.setText("配件 " + myOutfitManager.getCount(MyOutfitManager.Category.ACCESSORY));
+    }
+
+    private void refreshMyOutfitPanel() {
+        if (topOutfitItemsPanel == null) return;
+        renderWardrobeCategory(topOutfitItemsPanel, MyOutfitManager.Category.TOP);
+        renderWardrobeCategory(bottomOutfitItemsPanel, MyOutfitManager.Category.BOTTOM);
+        renderWardrobeCategory(accessoryOutfitItemsPanel, MyOutfitManager.Category.ACCESSORY);
+        renderOutfitPreview();
+        updateMyOutfitTabCount();
+    }
+
+    private void renderWardrobeCategory(JPanel panel, MyOutfitManager.Category category) {
+        panel.removeAll();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        List<ClothingItem> savedItems = myOutfitManager.getItems(category);
+        if (savedItems.isEmpty()) {
+            panel.add(createNoticeCard("尚未加入" + category.getDisplayName()
+                    + "服飾。可在購物商品卡片右上角按「＋」加入。", false));
+        } else {
+            panel.add(createNoticeCard("點選服飾關鍵字，可加入上方搜尋欄作為下一次搜尋條件。", false));
+            for (ClothingItem item : savedItems) {
+                panel.add(createWardrobeCard(item, category));
+            }
+        }
+        panel.revalidate();
+        panel.repaint();
+    }
+
+    private JPanel createWardrobeCard(ClothingItem item, MyOutfitManager.Category category) {
+        RoundedPanel card = new RoundedPanel(16, BG_CARD, BORDER_SOFT);
+        card.setLayout(new BorderLayout(10, 8));
+        card.setBorder(new EmptyBorder(14, 16, 14, 16));
+
+        JPanel titleRow = new JPanel(new BorderLayout(8, 0));
+        titleRow.setOpaque(false);
+        JLabel title = new JLabel(item.getName() == null ? "未命名服飾" : item.getName());
+        title.setFont(getCustomFont(Font.BOLD, 15));
+        title.setForeground(TEXT_PRIMARY);
+        titleRow.add(title, BorderLayout.CENTER);
+
+        RoundedButton removeButton = new RoundedButton("−", new Color(248, 238, 231),
+                new Color(232, 213, 199), new Color(151, 91, 69), 12);
+        removeButton.setFont(getCustomFont(Font.BOLD, 18));
+        removeButton.setPreferredSize(new Dimension(34, 30));
+        removeButton.setToolTipText("從我的穿搭移除此商品");
+        removeButton.addActionListener(e -> {
+            myOutfitManager.remove(category, item);
+            refreshMyOutfitPanel();
+        });
+        titleRow.add(removeButton, BorderLayout.EAST);
+        card.add(titleRow, BorderLayout.NORTH);
+
+        JPanel content = new JPanel();
+        content.setOpaque(false);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        String meta = buildProductMetaText(item.getProduct());
+        if (!meta.isBlank()) {
+            JLabel metaLabel = new JLabel(meta);
+            metaLabel.setFont(getCustomFont(Font.PLAIN, 11));
+            metaLabel.setForeground(TEXT_SECONDARY);
+            content.add(metaLabel);
+        }
+        JPanel keywordPanel = createClickableKeywordPills(item.getKeywords());
+        if (keywordPanel.getComponentCount() > 0) {
+            keywordPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+            content.add(Box.createVerticalStrut(7));
+            content.add(keywordPanel);
+        }
+        if (item.getUrl() != null && !item.getUrl().isBlank()) {
+            JLabel url = new JLabel("前往商品頁 ↗");
+            url.setFont(getCustomFont(Font.PLAIN, 10));
+            url.setForeground(new Color(120, 85, 58));
+            url.setToolTipText(item.getUrl());
+            url.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            url.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) openBrowser(item.getUrl());
+                }
+            });
+            content.add(Box.createVerticalStrut(5));
+            content.add(url);
+        }
+        card.add(content, BorderLayout.CENTER);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 220));
+        return card;
+    }
+
+    private JPanel createClickableKeywordPills(List<Keyword> keywords) {
+        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 3));
+        panel.setOpaque(false);
+        if (keywords == null) return panel;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        List<Keyword> sorted = new ArrayList<>(keywords);
+        sorted.sort((a, b) -> Double.compare(b.getWeight(), a.getWeight()));
+        for (Keyword keyword : sorted) {
+            if (keyword == null || keyword.getName() == null || keyword.getName().isBlank()
+                    || keyword.getCount() <= 0 || !seen.add(keyword.getName())) continue;
+            RoundedButton pill = new RoundedButton(keyword.getName(), PILL_BG,
+                    new Color(229, 211, 193), PILL_TEXT, 12);
+            pill.setFont(getCustomFont(Font.BOLD, 11));
+            pill.setMargin(new Insets(3, 8, 3, 8));
+            pill.setToolTipText("加入搜尋欄：" + keyword.getName());
+            pill.addActionListener(e -> appendKeywordToField(keyword.getName()));
+            panel.add(pill);
+        }
+        return panel;
+    }
+
+
+private void renderOutfitPreview() {
+    outfitPreviewPanel.removeAll();
+    outfitPreviewPanel.setLayout(new GridLayout(1, 3, 10, 0));
+
+    for (MyOutfitManager.Category category : MyOutfitManager.Category.values()) {
+        JPanel column = new JPanel();
+        column.setOpaque(false);
+        column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+
+        JLabel heading = new JLabel(category.getDisplayName());
+        heading.setFont(getCustomFont(Font.BOLD, 14));
+        heading.setForeground(TEXT_PRIMARY);
+        heading.setBorder(new EmptyBorder(4, 4, 8, 4));
+        column.add(heading);
+
+        List<ClothingItem> items = myOutfitManager.getItems(category);
+
+        if (items.isEmpty()) {
+            column.add(createNoticeCard(
+                    "尚未選擇" + category.getDisplayName() + "服飾。", false));
+        } else {
+            for (ClothingItem item : items) {
+                RoundedPanel miniCard = new RoundedPanel(12, BG_CARD, BORDER_SOFT);
+                miniCard.setLayout(new BorderLayout(0, 8));
+                miniCard.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+                // 商品圖片
+                JLabel imageLabel = new JLabel("圖片載入中...", SwingConstants.CENTER);
+                imageLabel.setFont(getCustomFont(Font.PLAIN, 11));
+                imageLabel.setForeground(TEXT_SECONDARY);
+                imageLabel.setPreferredSize(new Dimension(120, 120));
+                imageLabel.setMinimumSize(new Dimension(120, 120));
+
+                miniCard.add(imageLabel, BorderLayout.CENTER);
+
+                // 商品名稱
+                String itemName = item.getName() == null
+                        ? "未命名服飾" : item.getName();
+
+                JLabel name = new JLabel(
+                        "<html><div style='text-align:center;width:130px;'>"
+                        + escapeHtml(itemName) + "</div></html>",
+                        SwingConstants.CENTER);
+
+                name.setFont(getCustomFont(Font.BOLD, 12));
+                name.setForeground(TEXT_PRIMARY);
+                miniCard.add(name, BorderLayout.SOUTH);
+
+                miniCard.setAlignmentX(Component.CENTER_ALIGNMENT);
+                miniCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 190));
+                miniCard.setPreferredSize(new Dimension(180, 190));
+
+                column.add(miniCard);
+                column.add(Box.createVerticalStrut(7));
+
+                // 從 Product 取得原本爬取的圖片網址
+                Product product = item.getProduct();
+                String imageUrl = product == null ? null : product.getImageUrl();
+
+                if (imageUrl != null && !imageUrl.isBlank()) {
+                    loadOutfitPreviewImage(imageUrl, imageLabel);
+                } else {
+                    imageLabel.setText("暫無商品圖片");
+                }
+            }
+        }
+
+        outfitPreviewPanel.add(column);
+    }
+
+    outfitPreviewPanel.revalidate();
+    outfitPreviewPanel.repaint();
+}
+
+/**
+ * 非同步載入我的穿搭預覽圖片，避免網路下載阻塞 Swing UI。
+ */
+private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
+    new SwingWorker<ImageIcon, Void>() {
+        @Override
+        protected ImageIcon doInBackground() throws Exception {
+            URL url = new URL(imageUrl);
+            URLConnection connection = url.openConnection();
+
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty(
+                    "User-Agent", "Mozilla/5.0");
+
+            try (InputStream input = connection.getInputStream()) {
+                BufferedImage image = ImageIO.read(input);
+
+                if (image == null) {
+                    return null;
+                }
+
+                int maxWidth = 140;
+                int maxHeight = 120;
+
+                double scale = Math.min(
+                        (double) maxWidth / image.getWidth(),
+                        (double) maxHeight / image.getHeight());
+
+                int width = Math.max(1,
+                        (int) (image.getWidth() * scale));
+                int height = Math.max(1,
+                        (int) (image.getHeight() * scale));
+
+                Image scaled = image.getScaledInstance(
+                        width, height, Image.SCALE_SMOOTH);
+
+                return new ImageIcon(scaled);
+            }
+        }
+
+        @Override
+        protected void done() {
+            try {
+                ImageIcon icon = get();
+
+                if (icon != null && imageLabel.getParent() != null) {
+                    imageLabel.setText("");
+                    imageLabel.setIcon(icon);
+                } else {
+                    imageLabel.setText("暫無商品圖片");
+                }
+            } catch (Exception e) {
+                imageLabel.setText("圖片載入失敗");
+                imageLabel.setIcon(null);
+            }
+        }
+    }.execute();
+}
+
+
+    private String escapeHtml(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    private void showAddToOutfitMenu(Component anchor, ClothingItem item) {
+        JPopupMenu menu = new JPopupMenu();
+        for (MyOutfitManager.Category category : MyOutfitManager.Category.values()) {
+            JMenuItem option = new JMenuItem(category.getDisplayName());
+            option.addActionListener(e -> {
+                String key = normalizeContentUrl(item.getUrl());
+                if (key.isBlank()) key = "title:" + String.valueOf(item.getName());
+                MyOutfitManager.AddResult result = myOutfitManager.add(category, key, item);
+                if (result == MyOutfitManager.AddResult.CATEGORY_FULL) {
+                    JOptionPane.showMessageDialog(this,
+                            category.getDisplayName() + "最多只能放 3 件服飾。", "分類已滿",
+                            JOptionPane.INFORMATION_MESSAGE);
+                } else if (result == MyOutfitManager.AddResult.DUPLICATE) {
+                    JOptionPane.showMessageDialog(this,
+                            "這件商品已經在「" + category.getDisplayName() + "」中了。",
+                            "商品已存在", JOptionPane.INFORMATION_MESSAGE);
+                }
+                refreshMyOutfitPanel();
+            });
+            menu.add(option);
+        }
+        menu.show(anchor, 0, anchor.getHeight());
+    }
+
+    private void selectMyOutfitTab(String tabKey) {
+        if (searchInProgress) return;
+        myOutfitCardLayout.show(myOutfitCardsContainer, tabKey);
+        styleMyOutfitSubTab(topOutfitTabButton, "wardrobe-top".equals(tabKey));
+        styleMyOutfitSubTab(bottomOutfitTabButton, "wardrobe-bottom".equals(tabKey));
+        styleMyOutfitSubTab(accessoryOutfitTabButton, "wardrobe-accessory".equals(tabKey));
+        styleMyOutfitSubTab(outfitPreviewTabButton, "wardrobe-preview".equals(tabKey));
+    }
+
+    private void styleMyOutfitSubTab(JButton button, boolean selected) {
+        if (button == null) return;
+        button.setForeground(selected ? TEXT_PRIMARY : TEXT_SECONDARY);
+        button.setFont(getCustomFont(selected ? Font.BOLD : Font.PLAIN, 13));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 2, 0,
+                        selected ? ACCENT_CARAMEL : BG_CREAM),
+                new EmptyBorder(7, 2, 6, 2)));
     }
 
     private List<Article> deduplicateArticles(List<Article> source, int limit) {
@@ -539,6 +913,7 @@ public class MainFrame extends JFrame {
         outfitTabButton.setText("穿搭 " + outfitCount);
         shoppingTabButton.setText("購物 " + shoppingCount);
         allTabButton.setText("全部 " + allCount);
+        updateMyOutfitTabCount();
     }
 
     private void updateRelatedKeywords(List<String> keywords) {
@@ -733,7 +1108,17 @@ public class MainFrame extends JFrame {
         scoreLabel.setForeground(ACCENT_CARAMEL);
 
         topRow.add(rankBadge, BorderLayout.WEST);
-        topRow.add(scoreLabel, BorderLayout.EAST);
+        JPanel topActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        topActions.setOpaque(false);
+        topActions.add(scoreLabel);
+        RoundedButton addToOutfitButton = new RoundedButton("＋", PILL_BG,
+                new Color(229, 211, 193), PILL_TEXT, 12);
+        addToOutfitButton.setFont(getCustomFont(Font.BOLD, 16));
+        addToOutfitButton.setPreferredSize(new Dimension(34, 28));
+        addToOutfitButton.setToolTipText("加入我的穿搭（上身／下身／配件）");
+        addToOutfitButton.addActionListener(e -> showAddToOutfitMenu(addToOutfitButton, item));
+        topActions.add(addToOutfitButton);
+        topRow.add(topActions, BorderLayout.EAST);
 
         // 卡片中段：商品標題 + 屬性資訊 + 視覺化匹配進度條 + 命中關鍵字膠囊
         JPanel middleBox = new JPanel();

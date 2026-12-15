@@ -43,14 +43,13 @@ public class Keyword {
         TYPE_DEFAULT_WEIGHT.put("尺寸", 1.0);
     }
 
+
     static {
         // 服飾核心屬性 (W = 10)
         register("服飾", 10.0, "核心屬性");
         register("穿搭", 10.0, "核心屬性");
-        register("服裝", 10.0, "核心屬性");
         register("新品", 10.0, "核心屬性");
         register("網購", 10.0, "核心屬性");
-        register("OOTD", 10.0, "核心屬性");
 
         // 銷售通路/平台 (W = 8)
         register("品牌官網", 8.0, "通路");
@@ -77,10 +76,7 @@ public class Keyword {
         // 性別客群 (W = 5)
         register("女裝", 5.0, "性別");
         register("男裝", 5.0, "性別");
-        register("中性款", 5.0, "性別");
-        registerCanonical("Unisex", "中性款", 5.0, "性別");
-        registerCanonical("中性穿搭", "中性款", 5.0, "性別");
-        registerCanonical("中性服飾", "中性款", 5.0, "性別");
+        register("中性", 5.0, "性別");
 
         // 服裝種類 (W = 4)
         register("上衣", 4.0, "種類");
@@ -472,4 +468,4 @@ public class Keyword {
     public void setCount(double count) {
         this.count = Math.max(0.0, Math.min(count, 10.0));
     }
-}
+}
