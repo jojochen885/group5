@@ -29,6 +29,14 @@ public class Keyword {
     private static final Map<String, String> REGISTERED_TERMS = new HashMap<>();
     private static final Map<String, String> SYNONYMS = new HashMap<>();
 
+    /**
+     * 「性別」類型中屬於「人」的稱呼（女孩、girl…）不當作服飾性別訊號：
+     * 單看標題裡的人物稱呼，無法判定商品本身的性別，需要有服飾上下文才算（由 HTMLHandler 判斷）。
+     */
+    private static final java.util.Set<String> PERSON_WORDS_NOT_GENDER_SIGNAL = new HashSet<>(java.util.Arrays.asList(
+            "女孩", "男孩", "小女孩", "小男孩", "女生", "男生", "女子", "男子",
+            "girl", "boy", "lady", "ladies", "gentleman", "gentlemen", "woman", "man", "female", "male"));
+
     /** 各類型的預設權重（CSV 沒有寫權重，依類型決定）。 */
     private static final Map<String, Double> TYPE_DEFAULT_WEIGHT = new HashMap<>();
     static {
@@ -216,14 +224,6 @@ public class Keyword {
         // 上面是內建預設字典；再讀 synonyms.csv 補上更多同義詞（找不到檔案就只用預設）
         loadSynonymsCsv();
     }
-
-    /**
-     * 「性別」類型中屬於「人」的稱呼（女孩、girl…）不當作服飾性別訊號：
-     * 單看標題裡的人物稱呼，無法判定商品本身的性別，需要有服飾上下文才算（由 HTMLHandler 判斷）。
-     */
-    private static final java.util.Set<String> PERSON_WORDS_NOT_GENDER_SIGNAL = new HashSet<>(java.util.Arrays.asList(
-            "女孩", "男孩", "小女孩", "小男孩", "女生", "男生", "女子", "男子",
-            "girl", "boy", "lady", "ladies", "gentleman", "gentlemen", "woman", "man", "female", "male"));
 
     /** 依序嘗試：classpath、src/crawler/synonyms.csv、./synonyms.csv。 */
     private static void loadSynonymsCsv() {

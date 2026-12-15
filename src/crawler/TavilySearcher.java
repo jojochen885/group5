@@ -462,7 +462,7 @@ public class TavilySearcher {
         StringBuilder json = new StringBuilder("{");
         json.append("\"api_key\":\"").append(escapeJson(apiKey)).append("\",");
         json.append("\"query\":\"").append(escapeJson(query)).append("\",");
-        json.append("\"search_depth\":\"advanced\",");
+        json.append("\"search_depth\":\"basic\",");
         json.append("\"max_results\":20");
         if (restrictDomains) {
             json.append(",\"include_domains\":").append(toJsonStringArray(includeDomains));

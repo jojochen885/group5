@@ -410,6 +410,18 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             == TavilySearcher.SearchIntent.PERSON_OR_GROUP;
     System.out.println("[Search] Tavily 回傳 " + webResults.size() + " 筆");
 
+    List<String> prefetchUrls = new ArrayList<>();
+    for (TavilySearcher.SearchResult candidate : webResults) {
+        if (candidate == null || !isHttpUrl(candidate.getUrl())
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(candidate.getUrl())
+                || (SoNiceCatalog.isSoNiceUrl(candidate.getUrl())
+                        && SoNiceCatalog.categoryIdOf(candidate.getUrl()) > 0)) {
+            continue;
+        }
+        prefetchUrls.add(candidate.getUrl());
+    }
+    Set<String> prefetchFailed = prefetchPages(prefetchUrls);
+
     for (TavilySearcher.SearchResult webResult : webResults) {
         if (webResult == null || !isHttpUrl(webResult.getUrl())) {
             invalidUrlCount++;
@@ -463,6 +475,9 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             continue;
         }
 
+        if (prefetchFailed.contains(webResult.getUrl())) {
+            continue;   // 預先抓取已確定失敗：原本流程空頁面也會被判成 INVALID 而略過
+        }
         HTMLHandler.FetchResult fetchedPage = htmlHandler.fetchPage(webResult.getUrl());
         String pageUrl = fetchedPage.getFinalUrl().isBlank()
                 ? webResult.getUrl() : fetchedPage.getFinalUrl();
@@ -520,6 +535,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 articleParsedCount++;
             }
         }
+
+        prefetchPages(productUrls);   // 列表頁的子商品頁也平行預先抓取
 
         for (String productUrl : productUrls) {
             if (!isHttpUrl(productUrl)) {
@@ -1194,15 +1211,57 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 || lower.contains("/pdp/") || lower.contains("/goodsdetail/");
     }
 
+    // 搜尋時先「平行」抓網頁暫存（HTMLHandler.pageMemo），之後的逐筆處理就不用再等網路
+    private static final java.util.concurrent.ExecutorService PREFETCH_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(8, runnable -> {
+                Thread thread = new Thread(runnable, "page-prefetch");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private static final long PREFETCH_WAIT_SECONDS = 20;
+
+    /** 平行抓取網址，回傳「確定抓取失敗」的網址（逾時不算失敗，後面照舊逐筆處理）。 */
+    private Set<String> prefetchPages(List<String> urls) {
+        Set<String> failed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        if (urls == null || urls.size() < 2) {
+            return failed;
+        }
+        List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+        for (String url : urls) {
+            futures.add(PREFETCH_POOL.submit(() -> {
+                HTMLHandler.FetchResult fetched = htmlHandler.fetchPage(url);
+                if (fetched == null || !fetched.isSuccess() || fetched.getHtml().isBlank()) {
+                    failed.add(url);
+                }
+            }));
+        }
+        long deadline = System.nanoTime()
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(PREFETCH_WAIT_SECONDS);
+        for (java.util.concurrent.Future<?> future : futures) {
+            try {
+                future.get(Math.max(1, deadline - System.nanoTime()),
+                        java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+                future.cancel(true);
+            }
+        }
+        return failed;
+    }
+
     private List<String> relatedKeywords(
             String rawInput, List<ClothingItem> ranked, List<Article> articles) {
         List<String> documents = new ArrayList<>();
+        List<Integer> ranks = new ArrayList<>();   // 商品、文章各自從第 1 名算起，文章不會因排在商品後面被降權
         if (ranked != null) {
             for (int i = 0; i < Math.min(5, ranked.size()); i++) {
                 ClothingItem item = ranked.get(i);
                 documents.add(item.getName() + " "
                         + (item.getProduct() != null ? item.getProduct().getSearchText() : "")
                         + " " + item.getContent());
+                ranks.add(i + 1);
             }
         }
         // Outfit searches can contain useful article evidence even when no product page was found.
@@ -1210,9 +1269,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             for (int i = 0; i < Math.min(5, articles.size()); i++) {
                 Article article = articles.get(i);
                 documents.add(article.getTitle() + " " + article.getSummary());
+                ranks.add(i + 1);
             }
         }
-        return htmlHandler.relativeKeywords(rawInput, documents);
+        return htmlHandler.relativeKeywords(rawInput, documents, ranks);
     }
 
     /**

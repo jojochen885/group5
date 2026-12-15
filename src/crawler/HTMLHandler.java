@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -598,15 +599,32 @@ public class HTMLHandler {
     }
 
     public List<String> relativeKeywords(String keyword, List<String> documents) {
+        return relativeKeywords(keyword, documents, null);
+    }
+
+    /**
+     * 依排名靠前的網站內容推薦相關關鍵字（最多 5 個）。
+     * <ul>
+     *   <li>候選詞：Keyword.getRegisteredTerms()（排除通路、品牌）＋ FASHION_CANDIDATE_KEYWORDS。</li>
+     *   <li>只推薦文字中真的出現的詞（中文子字串、英數詞整詞比對），不再用 LCS 子序列比對。</li>
+     *   <li>排名權重：第 r 名文件的權重為 1/sqrt(r)；ranks 為每份文件各自所屬清單（商品或文章）的名次，
+     *       沒給就用清單順序。</li>
+     *   <li>詞頻：同一份文件內以 1 + ln(次數) 計，避免單頁重複洗版；跨文件出現越多分數越高。</li>
+     *   <li>同義詞（毛衣／針織衫）計分時合併，顯示分數最高的那個頁面實際出現的寫法。</li>
+     *   <li>排除使用者已輸入的詞（含其標準詞）、停用詞。</li>
+     * </ul>
+     */
+    public List<String> relativeKeywords(String keyword, List<String> documents, List<Integer> ranks) {
         if (keyword == null || keyword.isBlank() || documents == null || documents.isEmpty()) {
             return new ArrayList<>();
         }
 
-        Set<String> excluded = new HashSet<>();
         String normalizedInput = Normalizer.normalize(keyword, Normalizer.Form.NFKC)
                 .toLowerCase(java.util.Locale.ROOT);
+        Set<String> excluded = new HashSet<>();
         for (Keyword term : tokenizeTerms(keyword)) {
             excluded.add(term.getName().toLowerCase(java.util.Locale.ROOT));
+            excluded.add(Keyword.canonicalName(term.getName()).toLowerCase(java.util.Locale.ROOT));
         }
         Set<String> stopWords = Set.of(
                 "服飾", "服裝", "穿搭", "商品", "產品", "新品", "女裝", "男裝", "中性款",
@@ -620,41 +638,130 @@ public class HTMLHandler {
             }
         }
         allCandidates.addAll(FASHION_CANDIDATE_KEYWORDS);
-        Map<String, Double> candidateScores = new LinkedHashMap<>();
-        for (String document : documents) {
+
+        // 候選詞先過濾並依標準詞分組（同義詞合併計分）
+        Map<String, String> groupOfCandidate = new LinkedHashMap<>();
+        Map<String, String> normalizedCandidates = new LinkedHashMap<>();
+        for (String candidate : allCandidates) {
+            String normalizedCandidate = Normalizer.normalize(candidate, Normalizer.Form.NFKC)
+                    .toLowerCase(java.util.Locale.ROOT);
+            String group = Keyword.canonicalName(candidate).toLowerCase(java.util.Locale.ROOT);
+            if (normalizedCandidate.length() < 2
+                    || excluded.contains(normalizedCandidate) || excluded.contains(group)
+                    || normalizedInput.contains(normalizedCandidate)
+                    || stopWords.contains(normalizedCandidate) || stopWords.contains(group)) {
+                continue;
+            }
+            groupOfCandidate.put(candidate, group);
+            normalizedCandidates.put(candidate, normalizedCandidate);
+        }
+
+        Map<String, Double> groupScore = new LinkedHashMap<>();
+        Map<String, Set<Integer>> groupDocs = new HashMap<>();
+        Map<String, Map<String, Double>> surfaceScore = new HashMap<>();
+        for (int d = 0; d < documents.size(); d++) {
+            String document = documents.get(d);
             if (document == null || document.isBlank()) {
                 continue;
             }
+            int rank = ranks != null && d < ranks.size() && ranks.get(d) != null && ranks.get(d) > 0
+                    ? ranks.get(d) : d + 1;
+            double rankWeight = 1.0 / Math.sqrt(rank);
             String normalized = Normalizer.normalize(document, Normalizer.Form.NFKC)
                     .toLowerCase(java.util.Locale.ROOT);
-            Set<String> seenInDocument = new LinkedHashSet<>();
-            for (String candidate : allCandidates) {
-                String normalizedCandidate = candidate.toLowerCase(java.util.Locale.ROOT);
-                if (normalizedCandidate.length() < 2 || excluded.contains(normalizedCandidate)
-                        || normalizedInput.contains(normalizedCandidate)
-                        || stopWords.contains(normalizedCandidate)) {
+            if (normalized.length() > 6000) {
+                normalized = normalized.substring(0, 6000);
+            }
+
+            // 同一份文件中，同義詞的出現次數先加總，再算一次詞頻分數
+            Map<String, Integer> occurrencesInDocument = new HashMap<>();
+            Map<String, Map<String, Integer>> surfaceInDocument = new HashMap<>();
+            for (Map.Entry<String, String> entry : normalizedCandidates.entrySet()) {
+                int occurrences = countCandidate(normalized, entry.getValue());
+                if (occurrences == 0) {
                     continue;
                 }
-                int lcs = lcsLength(normalizedCandidate, normalized);
-                if (lcs == normalizedCandidate.length()) {
-                    int occurrences = countOccurrences(normalized, normalizedCandidate);
-                    double documentScore = lcs * (1.0 + occurrences);
-                    candidateScores.put(candidate,
-                            candidateScores.getOrDefault(candidate, 0.0) + documentScore);
-                    seenInDocument.add(candidate);
-                }
+                String group = groupOfCandidate.get(entry.getKey());
+                occurrencesInDocument.merge(group, occurrences, Integer::sum);
+                surfaceInDocument.computeIfAbsent(group, k -> new HashMap<>())
+                        .merge(entry.getKey(), occurrences, Integer::sum);
             }
-            for (String candidate : seenInDocument) {
-                candidateScores.put(candidate, candidateScores.get(candidate) + 1.0);
+            for (Map.Entry<String, Integer> entry : occurrencesInDocument.entrySet()) {
+                String group = entry.getKey();
+                double documentScore = rankWeight * (1.0 + Math.log(entry.getValue()));
+                groupScore.merge(group, documentScore, Double::sum);
+                groupDocs.computeIfAbsent(group, k -> new HashSet<>()).add(d);
+                Map<String, Double> surfaces = surfaceScore.computeIfAbsent(group, k -> new HashMap<>());
+                for (Map.Entry<String, Integer> surface : surfaceInDocument.get(group).entrySet()) {
+                    surfaces.merge(surface.getKey(), rankWeight * surface.getValue(), Double::sum);
+                }
             }
         }
 
-        List<String> ranked = new ArrayList<>(candidateScores.keySet());
-        ranked.sort((left, right) -> {
-            int frequencyOrder = Double.compare(candidateScores.get(right), candidateScores.get(left));
-            return frequencyOrder != 0 ? frequencyOrder : left.compareToIgnoreCase(right);
+        // 最終分數 = 排名加權詞頻分數 × 跨文件加成（每多出現在一份文件 +35%）
+        Map<String, Double> finalScore = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> entry : groupScore.entrySet()) {
+            int documentFrequency = groupDocs.get(entry.getKey()).size();
+            finalScore.put(entry.getKey(), entry.getValue() * (1.0 + 0.35 * (documentFrequency - 1)));
+        }
+        List<String> rankedGroups = new ArrayList<>(finalScore.keySet());
+        rankedGroups.sort((left, right) -> {
+            int order = Double.compare(finalScore.get(right), finalScore.get(left));
+            if (order != 0) return order;
+            order = Integer.compare(groupDocs.get(right).size(), groupDocs.get(left).size());
+            return order != 0 ? order : left.compareToIgnoreCase(right);
         });
-        return ranked.size() > 5 ? new ArrayList<>(ranked.subList(0, 5)) : ranked;
+
+        List<String> result = new ArrayList<>();
+        for (String group : rankedGroups) {
+            // 顯示頁面上分數最高的實際寫法
+            String display = null;
+            double best = -1;
+            for (Map.Entry<String, Double> surface : surfaceScore.get(group).entrySet()) {
+                if (surface.getValue() > best
+                        || (surface.getValue() == best && surface.getKey().compareToIgnoreCase(display) < 0)) {
+                    best = surface.getValue();
+                    display = surface.getKey();
+                }
+            }
+            // 「針織」與「針織衫」這類互相包含的詞只留排名較前的一個
+            String lowerDisplay = display.toLowerCase(java.util.Locale.ROOT);
+            boolean overlaps = false;
+            for (String picked : result) {
+                String lowerPicked = picked.toLowerCase(java.util.Locale.ROOT);
+                if (lowerPicked.contains(lowerDisplay) || lowerDisplay.contains(lowerPicked)) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (!overlaps) {
+                result.add(display);
+                if (result.size() == 5) break;
+            }
+        }
+        return result;
+    }
+
+    /** 候選詞實際出現次數：含中文的詞用子字串比對，純英數詞要求前後不是英數字（避免 men 命中 women）。 */
+    private int countCandidate(String text, String candidate) {
+        boolean ascii = candidate.chars().allMatch(ch -> ch < 128);
+        int count = 0;
+        int from = 0;
+        while ((from = text.indexOf(candidate, from)) >= 0) {
+            int end = from + candidate.length();
+            boolean ok = true;
+            if (ascii) {
+                ok = (from == 0 || !isAsciiAlphaNumeric(text.charAt(from - 1)))
+                        && (end >= text.length() || !isAsciiAlphaNumeric(text.charAt(end)));
+            }
+            if (ok) count++;
+            from = end;
+        }
+        return count;
+    }
+
+    private static boolean isAsciiAlphaNumeric(char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
     }
 
     public int lcsLength(String first, String second) {
@@ -1840,11 +1947,12 @@ public class HTMLHandler {
     }
 
     private List<String> findTerms(String type, String text) {
-        List<String> found = new ArrayList<>();
+        // 同義詞（cotton／棉質）合併成標準詞並去重
+        LinkedHashSet<String> found = new LinkedHashSet<>();
         for (String term : TERMS_BY_TYPE.getOrDefault(type, List.of())) {
-            if (countTerm(text, term) > 0) found.add(term);
+            if (countTerm(text, term) > 0) found.add(Keyword.canonicalName(term));
         }
-        return found;
+        return new ArrayList<>(found);
     }
 
     /** S / M / L 這類單字母太容易誤中，只有頁面真的出現「尺寸/尺碼/size」時才採用。 */
