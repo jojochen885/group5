@@ -36,7 +36,8 @@ public class TavilySearcher {
 
     private static final String TAVILY_ENDPOINT = "https://api.tavily.com/search";
 
-    // 偏好網域與排除網域
+    // Legacy domain preferences are retained for compatibility/documentation only.
+    // The active search path deliberately does not send include_domains, avoiding a whitelist.
     private static final List<String> INCLUDE_DOMAINS = Arrays.asList(
             "uniqlo.com",
             "gu-global.com",
@@ -63,14 +64,16 @@ public class TavilySearcher {
             "wikipedia.com",
             "zhihu.com",
             "zeelive.com",
-            "instagram.com",
-            "facebook.com",
-            "threads.net"
+            "beams.tw",
+            "www.taiwanren.cc",
+            "taobao.com"
     );
 
     private final String apiKey;
     private final HttpClient httpClient;
     private final URI endpoint;
+    private volatile String lastSearchError = "";
+    private volatile boolean lastSearchSuccessful = false;
 
     public TavilySearcher() {
         this(loadApiKey(), URI.create(TAVILY_ENDPOINT));
@@ -88,6 +91,14 @@ public class TavilySearcher {
         this((apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : loadApiKey(),
                 URI.create(TAVILY_ENDPOINT));
     }
+
+    public boolean isConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    public boolean wasLastSearchSuccessful() { return lastSearchSuccessful; }
+
+    public String getLastSearchError() { return lastSearchError; }
 
     public String buildDomainQuery(String rawQuery) {
         if (rawQuery == null || rawQuery.isBlank()) {
@@ -115,8 +126,10 @@ public class TavilySearcher {
             return cleaned + " 官方商品 服飾商品";
         }
 
+        // 判斷是否包含中文字元，保留原始品牌、人名與商品詞。
         boolean hasChinese = cleaned.codePoints()
                 .anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN);
+        // 自動拼接和服飾有關字詞來控制結果；已有類別詞時不重複附加。
         if (hasChinese) {
             if (hasPersonIntent(cleaned)) {
                 return cleaned + " 藝人穿搭 公開造型 相似服飾";
@@ -209,63 +222,45 @@ public class TavilySearcher {
 
     public List<SearchResult> searchDetailed(String rawQuery) {
         List<SearchResult> results = new ArrayList<>();
+        lastSearchError = "";
+        lastSearchSuccessful = false;
         String domainQuery = buildDomainQuery(rawQuery);
         if (domainQuery.isEmpty()) {
+            lastSearchError = "搜尋關鍵字不可為空。";
             return results;
         }
 
-        if (apiKey == null || apiKey.isBlank()) {
-            System.err.println("[TavilySearcher] Missing API key in tavily.properties or TAVILY_API_KEY.");
+        if (!isConfigured()) {
+            lastSearchError = "尚未設定 Tavily API Key。請設定 TAVILY_API_KEY 或 tavily.properties。";
+            System.err.println("[TavilySearcher] " + lastSearchError);
             return results;
         }
 
-        boolean brandSearch = detectSearchIntent(rawQuery) == SearchIntent.BRAND;
-        for (int attempt = 1; attempt <= 3; attempt++) {
-            boolean restrictDomains = brandSearch && attempt == 1;
-            try {
-                System.out.println("[TavilySearcher] Query=\"" + domainQuery
-                        + "\"; includeDomains=" + restrictDomains);
-                String requestBody = buildRequestJson(domainQuery, restrictDomains);
-                HttpRequest request = HttpRequest.newBuilder()
-                        .uri(endpoint)
-                        .header("Content-Type", "application/json")
-                        .timeout(Duration.ofSeconds(20))
-                        .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                        .build();
+        try {
+            // Deliberately do not send include_domains: all relevant clothing sites remain searchable.
+            String requestBody = buildRequestJson(domainQuery, false);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(endpoint)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(25))
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
+                    .build();
 
-                HttpResponse<String> response = httpClient.send(request,
-                        HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-                if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    List<SearchResult> parsedResults = parseSearchResults(response.body());
-                    if (!parsedResults.isEmpty() || !restrictDomains) {
-                        return parsedResults;
-                    }
-                    System.err.println("[TavilySearcher] Restricted search returned no results; "
-                            + "retrying without include_domains.");
-                    continue;
-                }
-                System.err.println("[TavilySearcher] HTTP " + response.statusCode()
-                        + " attempt " + attempt);
-            } catch (IOException | InterruptedException e) {
-                if (e instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
-                System.err.println("[TavilySearcher] Search failed attempt "
-                        + attempt + ": " + e.getMessage());
+            HttpResponse<String> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                lastSearchError = "Tavily API 回應 HTTP " + response.statusCode() + "。";
+                System.err.println("[TavilySearcher] " + lastSearchError);
+                return results;
             }
-            if (Thread.currentThread().isInterrupted()) {
-                break;
-            }
-            if (attempt < 3) {
-                try {
-                    Thread.sleep(300);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
+
+            lastSearchSuccessful = true;
+            results.addAll(parseSearchResults(response.body()));
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            lastSearchError = "Tavily 搜尋連線失敗：" + e.getMessage();
+            System.err.println("[TavilySearcher] " + lastSearchError);
         }
-
         return results;
     }
 
@@ -454,7 +449,7 @@ public class TavilySearcher {
     }
 
     private String buildRequestJson(String query) {
-        return buildRequestJson(query, true);
+        return buildRequestJson(query, false);
     }
 
     private String buildRequestJson(String query, boolean restrictDomains) {
@@ -467,7 +462,7 @@ public class TavilySearcher {
         json.append("\"api_key\":\"").append(escapeJson(apiKey)).append("\",");
         json.append("\"query\":\"").append(escapeJson(query)).append("\",");
         json.append("\"search_depth\":\"advanced\",");
-        json.append("\"max_results\":5");
+        json.append("\"max_results\":20");
         if (restrictDomains) {
             json.append(",\"include_domains\":").append(toJsonStringArray(includeDomains));
         }

@@ -38,9 +38,15 @@ public class ScrapeRouter {
     private final SoNiceCatalog soNice;
 
     public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher) {
+        this(htmlHandler, tavilySearcher, null);
+    }
+
+    /** Alternate GraphQL endpoint constructor keeps the So Nice parser testable offline. */
+    public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher, String soNiceEndpoint) {
         this.htmlHandler = htmlHandler;
         this.tavilySearcher = tavilySearcher;
-        this.soNice = new SoNiceCatalog(htmlHandler);
+        this.soNice = soNiceEndpoint == null || soNiceEndpoint.isBlank()
+                ? new SoNiceCatalog(htmlHandler) : new SoNiceCatalog(htmlHandler, soNiceEndpoint);
     }
 
     // ===== GU / Uniqlo 屬性頁：商品代碼 + 頁面名稱 =====
@@ -118,12 +124,25 @@ public class ScrapeRouter {
         return it == null ? null : it.imageUrl;
     }
 
+    /** Returns the cached GraphQL item for a So Nice product URL, if its category was expanded. */
+    public SoNiceCatalog.Item knownSoNiceItem(String url) {
+        return soNice.lookup(url);
+    }
+
     /**
     - 依網址特性分流抓取與解析內容：
     - 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API
     - 2. 其他已知網址的動態網站（include_domains 中的網址）-> 走 Tavily 補抓
     - 3. 一般網頁 -> 抓 HTML + 額外 JSON 屬性 + 隱藏屬性擷取 + getBody 純文字
     - 4. 以上皆無有效內容 -> Tavily 備援
+     */
+    /**
+     * 依網址特性分流抓取與解析內容：
+     * 0. So Nice 商品：優先使用列表 GraphQL 已取得的商品資料。
+     * 1. GU／UNIQLO：商品代碼 JSON API 與屬性頁。
+     * 2. 動態網站：先使用 Tavily 文字，失敗再嘗試一般 HTML／JSON。
+     * 3. 一般網頁：擷取 HTML、內嵌 JSON、隱藏屬性與頁面文字。
+     * 4. 以上皆無有效內容時，才使用 Tavily 備援。
      */
     public String fetchContent(String targetUrl, String fallbackQuery) {
         if (ProductUrlPolicy.isDemandwareVariationEndpoint(targetUrl)) {
@@ -134,7 +153,9 @@ public class ScrapeRouter {
                 : targetUrl;
 
         if (isOtherDynamicSpaSite(targetUrl)) {
-            return searchWithTavily(effectiveQuery);
+            String dynamicText = searchWithTavily(effectiveQuery);
+            if (isValidContent(dynamicText)) return dynamicText;
+            // A failed dynamic-site lookup still gets the generic HTML/JSON parser below.
         }
 
         String pageContent = fetchPageContent(targetUrl);

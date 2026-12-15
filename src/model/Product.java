@@ -24,6 +24,21 @@ public class Product {
     private List<String> size;
     private String description;
     private boolean evidenceVerified = true;
+    // Search-time order is used to keep the first retrieved URL as the merged card's primary link.
+    private int retrievalOrder = Integer.MAX_VALUE;
+    // Additional URLs for the exact same brand + original product title, separated by verified color.
+    private final List<ColorVariant> colorVariants = new ArrayList<>();
+
+    public static class ColorVariant {
+        private final String color;
+        private final String url;
+        public ColorVariant(String color, String url) {
+            this.color = color != null ? color : "";
+            this.url = url != null ? url : "";
+        }
+        public String getColor() { return color; }
+        public String getUrl() { return url; }
+    }
 
     public Product(String url, String gender, String category) {
         this.url = url;
@@ -80,6 +95,17 @@ public class Product {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public int getRetrievalOrder() { return retrievalOrder; }
+    public void setRetrievalOrder(int retrievalOrder) { this.retrievalOrder = retrievalOrder; }
+    public List<ColorVariant> getColorVariants() { return Collections.unmodifiableList(colorVariants); }
+    public void addColorVariant(String color, String url) {
+        if (color == null || color.isBlank() || url == null || url.isBlank()) return;
+        for (ColorVariant existing : colorVariants) {
+            if (existing.getColor().equals(color)) return;
+        }
+        colorVariants.add(new ColorVariant(color, url));
+    }
 
     public boolean isEvidenceVerified() { return evidenceVerified; }
     public void setEvidenceVerified(boolean evidenceVerified) {

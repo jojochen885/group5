@@ -44,6 +44,12 @@ public class ClothingItem {
         }
     }
 
+    /**
+     * 關鍵字比對實作說明（保留 Ver.2 原始設計註解）：
+     * 1. 對每個傳入的 Keyword 建立獨立副本，避免不同商品共用 count。
+     * 2. 屬性詞比對 Product 對應欄位；表外詞在商品可搜尋文字中計算出現次數。
+     * 3. 計算結果寫入副本並加入此節點的 keywords。
+     */
     public void matchKeywords(List<Keyword> inputKeywords) {
         this.keywords.clear();
 
@@ -98,6 +104,9 @@ public class ClothingItem {
         }
     }
 
+    /**
+     * 節點總分：商品節點累加關鍵字分數；中間節點加上自身分數與子節點分數的 0.5 倍。
+     */
     public double calculateSum() {
         double keywordTotal = 0.0;
         for (Keyword kw : keywords) {

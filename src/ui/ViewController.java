@@ -1,7 +1,7 @@
 package ui;
 
 import controller.ClothingFacade;
-import controller.SearchResponse;
+import controller.CategorySearchResponse;
 
 /**
  * 組員 E 負責
@@ -19,7 +19,7 @@ public class ViewController {
         return instance;
     }
 
-    public SearchResponse handleSearchRequest(String keywords) {
-        return ClothingFacade.getInstance().search(keywords);
+    public CategorySearchResponse handleSearchRequest(String keywords) {
+        return ClothingFacade.getInstance().searchCategories(keywords);
     }
 }

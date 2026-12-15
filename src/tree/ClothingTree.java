@@ -36,8 +36,8 @@ public class ClothingTree {
      */
     private void add(ClothingItem parent, ClothingItem child) {
         parent.addChild(child);
-        String url = child.getUrl();
-        if (url != null && !url.isEmpty()) {
+        String url = normalizeUrlForDedup(child.getUrl());
+        if (!url.isEmpty()) {
             visitedUrls.add(url);
         }
     }
@@ -66,14 +66,46 @@ public class ClothingTree {
             return false;
         }
 
-        String url = child.getUrl();
-        if (url != null && !url.isEmpty()
-            && visitedUrls.contains(url)) {
+        String url = normalizeUrlForDedup(child.getUrl());
+        if (!url.isEmpty() && visitedUrls.contains(url)) {
             return false;
         }
         add(parent, child);
 
         return true;
+    }
+
+    /**
+     * Normalize tracking-only URL differences while preserving color/SKU/product identifiers.
+     * Color variants must remain separate candidates so ClothingManager can merge them into
+     * one exact-brand/exact-title card with distinct color links.
+     */
+    private String normalizeUrlForDedup(String value) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            java.net.URI uri = java.net.URI.create(value.trim()).normalize();
+            if (uri.getHost() == null) return value.trim();
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            if (path.endsWith("/") && path.length() > 1) path = path.substring(0, path.length() - 1);
+            List<String> query = new ArrayList<>();
+            if (uri.getRawQuery() != null) {
+                for (String pair : uri.getRawQuery().split("&")) {
+                    String key = pair.contains("=") ? pair.substring(0, pair.indexOf('=')) : pair;
+                    String lower = key.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.startsWith("utm_") || lower.equals("fbclid") || lower.equals("gclid")
+                            || lower.equals("dclid") || lower.equals("mc_cid") || lower.equals("mc_eid")
+                            || lower.equals("ref") || lower.equals("referrer")) continue;
+                    query.add(pair);
+                }
+            }
+            java.util.Collections.sort(query);
+            return uri.getScheme().toLowerCase(java.util.Locale.ROOT) + "://"
+                    + uri.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + (uri.getPort() < 0 ? "" : ":" + uri.getPort()) + path
+                    + (query.isEmpty() ? "" : "?" + String.join("&", query));
+        } catch (IllegalArgumentException e) {
+            return value.trim();
+        }
     }
 
     private boolean containsNode(ClothingItem node) {

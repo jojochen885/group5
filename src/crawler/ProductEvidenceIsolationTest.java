@@ -52,12 +52,12 @@ public class ProductEvidenceIsolationTest {
         FixtureHTMLHandler html = new FixtureHTMLHandler();
         html.pages.put(SHIRT_URL, productPage(
                 "Basic cotton T-shirt",
-                "A cotton T-shirt with a relaxed fit.",
+                "A cotton T-shirt with a roomy fit.",
                 "", "", "棉質"));
 
         Product product = html.parseToProduct(SHIRT_URL, null, null);
         assert product != null : "A structured fashion product should still parse";
-        assert "A cotton T-shirt with a relaxed fit.".equals(product.getDescription())
+        assert "A cotton T-shirt with a roomy fit.".equals(product.getDescription())
                 : "Product.description must come from the Product record, not the whole page";
         assert product.getStyles().isEmpty()
                 : "Parent-only workwear wording must not become a product style";
@@ -179,10 +179,10 @@ public class ProductEvidenceIsolationTest {
         for (String line : Files.readAllLines(cacheFile, StandardCharsets.UTF_8)) {
             if (line.startsWith("D\t")) {
                 String[] fields = line.split("\t", -1);
-                line = String.join("\t", java.util.Arrays.copyOf(fields, fields.length - 1));
+                line = String.join("\t", java.util.Arrays.copyOf(fields, fields.length - 2));
             }
             versionOneLines.add(line.replaceFirst(
-                    "^WEAR-FINDER-CACHE\\t3$", "WEAR-FINDER-CACHE\t1"));
+                    "^WEAR-FINDER-CACHE\\t5$", "WEAR-FINDER-CACHE\t1"));
         }
         Files.write(cacheFile, versionOneLines, StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(cacheFile);

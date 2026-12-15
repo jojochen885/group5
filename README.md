@@ -1,70 +1,128 @@
-# 跨平台服飾智慧搜尋與排序引擎 (115 Data Structure Project)
+# WEAR FINDER｜服飾穿搭智慧搜尋（Ver.4）
 
-## 專案介紹
+本版以 Ver.2 的分層架構為主，整合 Ver.3 中對搜尋品質有幫助的候選查詢、商品頁解析與站點專用擷取方式，並依照討論確認的搜尋規格完成分類結果、候選網址上限、去重與同款商品顏色連結。
 
-本系統是一款專為服飾選購設計的智慧搜尋排序引擎。系統透過樹狀結構爬取公開服飾品牌與穿搭社群網頁，結合多階層關鍵字加權演算法與防刷機制，自動解析並重排序頁面，精準呈現兼具風格調性、穿搭場合與身型修飾的最佳推薦結果。
+## 1. 系統架構
 
-> **目前進度：**程式支援 Tavily 網頁搜尋、商品子頁面擷取、母子頁樹狀加權排名、LCS 相關關鍵字建議與本機檔案快取；Mock 商品資料仍保留作為離線驗證及備援。
+保留原本分層流程，不改成另一套搜尋架構：
 
-## 系統架構
+`MainFrame → ClothingUIMediator → ViewController → ClothingFacade → ClothingManager → TavilySearcher / ScrapeRouter / HTMLHandler → ClothingTree / ClothingItem → 排名與結果整理`
 
-系統採分層設計，由 UI 收集搜尋條件，經控制層協調關鍵字處理與搜尋，再由樹狀資料結構完成商品比對和排序。
-
-| 層級 | 目錄 / 類別 | 職責 |
+| 層級 | 主要類別 | 職責 |
 |---|---|---|
-| 使用者介面 | `ui/` | `MainFrame` 顯示搜尋介面與結果；`ClothingUIMediator` 整合輸入和風格選項；`ViewController` 將搜尋請求交給 Facade。 |
-| 控制與協調 | `controller/` | `ClothingFacade` 提供搜尋入口；`SearchKeywordCommand` 封裝搜尋命令；`ClothingManager` 負責關鍵字斷詞、候選商品篩選、計分與跨樹結果合併。 |
-| 樹狀資料結構 | `tree/` | `ClothingTree` 管理分類與商品節點、查找及 Top-K 排名；`ClothingItem` 儲存節點關係並計算商品關鍵字分數。 |
-| 領域模型 | `model/` | `Product` 儲存商品屬性；`Keyword` 管理關鍵字類型、權重與分數。 |
-| 網頁處理 | `crawler/` | `TavilySearcher` 取得搜尋結果及 URL；`ScrapeRouter` 分流 GU/Uniqlo JSON、動態網站和一般 HTML；`HTMLHandler` 擷取最多四個商品子頁及相關詞。 |
+| UI | `ui/MainFrame.java` | 搜尋欄、快速關鍵字、三個結果 Tab、商品與文章卡片、載入狀態。 |
+| UI 協調 | `ClothingUIMediator`、`ViewController` | 只收集搜尋欄文字並轉交 Facade；已移除韓文／日文勾選條件。 |
+| 控制 | `ClothingFacade`、`ClothingManager`、`SearchResponse`、`CategorySearchResponse` | 每次提交分別執行穿搭與購物搜尋，管理候選網址、快取、篩選、排名、同款合併。 |
+| 資料結構 | `ClothingTree`、`ClothingItem` | 保留分類樹、商品節點、關鍵字計分與 Top-K 排名；網址去重會移除追蹤參數，但保留顏色／SKU／商品代碼參數。 |
+| 模型 | `Product`、`Article`、`Keyword` | 商品屬性、文章資訊、關鍵字權重；Product 另保存同款顏色連結與擷取順序。 |
+| 爬蟲 | `TavilySearcher`、`ScrapeRouter`、`SoNiceCatalog`、`HTMLHandler` | 網路搜尋、站點專用解析、一般 HTML／JSON-LD 解析、動態頁文字備援與列表子頁擷取。 |
 
-### 主要搜尋流程
+## 2. 每次搜尋的實際流程
 
-`MainFrame` → `ClothingUIMediator` → `ViewController` → `ClothingFacade` → `ClothingManager` → Tavily/爬蟲 → `ClothingTree` / `ClothingItem` → 後序加權排名與 LCS 相關詞 → UI。一般母網頁可作為分類結果及商品子頁的來源脈絡，但母頁內容不會作為子商品的相關性證據；網路結果不可用時使用相同查詢的本機快取，並可退回已載入的本機樹資料。
+使用者按下搜尋後，系統會執行兩次獨立的類別搜尋：
 
-### 專案結構與分工 (`src/`)
+1. **穿搭搜尋**：原始查詢加上「穿搭」。
+2. **購物搜尋**：原始查詢加上「服飾購買」。
+3. 每類都保留 Ver.3 的關鍵字解析與候選查詢生成；只有原始查詢加類別詞，後續展開的候選查詢不再附加類別詞。
+4. 候選查詢依原本順序逐一執行；網址先去重，再計入每類共用的 **30 個不同候選網址上限**。重複網址不占名額，會繼續搜尋後面的候選查詢，直到滿 30 個或查詢用盡。
+5. 每個 Tavily 查詢最多要求 20 筆結果；搜尋不限制在固定品牌或網域白名單，避免漏掉其他服飾網站。
+6. 完成解析、證據篩選、排名、同款商品合併後，才套用每類顯示上限。
 
-model/（組員 A 吳佳玹）：Product.java、Keyword.java、MainFrame.java
+穿搭與購物兩次搜尋目前採**依序執行**，不是平行執行。原因是 `ClothingManager` 仍共用快取、最近搜尋樹等狀態，保留同步執行可以避免兩個搜尋互相覆蓋資料；兩類使用不同的快取識別，不會把穿搭結果誤當成購物結果。
 
-tree/（組員 B 蔡雅卉、組員 C 陳俞喬）：ClothingItem.java、ClothingTree.java
+### 網站解析策略
 
-crawler/（組員 D 林欣慧）：HTMLHandler.java、ScrapeRouter.java、TavilySearcher.java、URLFrontier.java、synonyms.csv
+- **GU／UNIQLO**：優先使用商品代碼與 JSON API／商品屬性頁；專用解析失敗時仍可走一般 HTML／結構化資料解析。
+- **So Nice**：列表分類頁使用 91APP GraphQL 擷取商品名稱、圖片、價格，並把結果交給共用商品解析流程。
+- **一般商品網站**：擷取 HTML、JSON-LD、Open Graph、內嵌 JSON 與頁面文字。
+- **動態網站**：一般頁面解析不足時，對商品型網址使用 Tavily 文字備援；仍需通過商品網址與服飾相關證據檢查，不會只因搜尋摘要提到衣服就建立商品卡。
+- **商品列表頁**：從列表頁擷取商品詳細頁連結，再解析詳細頁；列表頁本身不會直接冒充商品。
 
-controller/（組員 E 孫千雅）：AbstractCommand.java、SearchKeywordCommand.java、ClothingFacade.java、ClothingManager.java
+資料不足不會一律剔除；只排除明確不相關或證據明確不符的項目。若商品頁可確認是服飾，但部分屬性缺漏，仍可保留並由既有相關性計分反映證據強弱。
 
-ui/（組員 E 孫千雅）：ViewController.java、ClothingUIMediator.java、MainFrame.java
+## 3. Tab 與結果呈現規格
 
-## 編譯與執行 (無外部套件時)
+Tab 順序及名稱固定為：**全部、穿搭、購物**。預設選取「全部」。
 
-### Windows PowerShell
+| Tab | 顯示內容 | 上限 |
+|---|---|---:|
+| 全部 | 購物商品在前、穿搭文章在後；不跨類別重新排名 | 20 張卡片 |
+| 穿搭 | 穿搭靈感、人物造型、服裝介紹等文章 | 10 張卡片 |
+| 購物 | 可前往商品頁的服飾商品 | 10 張卡片 |
 
-請在 `clothing_search_engine` 目錄執行：
+- Tab 數字在去重、同款商品合併與上限套用後才計算，計算的是實際卡片數。
+- 不足上限時不從另一類補足；不進行第三次搜尋或自動補搜。
+- 全部清單以購物結果優先，再接穿搭結果；不同資料類型不互相合併。
+- 搜尋期間保留舊結果，停用搜尋欄、搜尋按鈕與 Tab；兩類搜尋都結束後才更新畫面，並回到「全部」。
+- 若其中一類失敗，另一類的成功結果仍會顯示；各 Tab 保留自己的錯誤或無結果提示。
 
-```powershell
-New-Item -ItemType Directory -Force -Path bin | Out-Null
-$sourceFiles = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
-javac -encoding UTF-8 -d bin $sourceFiles
+## 4. 同款商品與顏色連結
+
+只有在**品牌名稱完全相同、原始商品名稱完全相同**時才合併；不會先移除標題中的顏色字再比較。品牌或商品名稱缺漏時不強制合併。
+
+合併後：
+
+- 第一個擷取到的商品網址仍是主連結，價格也沿用該商品價格。
+- 顏色連結依爬蟲擷取順序排列，各自連到對應商品頁。
+- 相同顏色只保留第一個連結。
+- 顏色先使用爬蟲明確取得的顏色欄位；欄位缺漏時才從標題或描述中找唯一、明確的顏色詞。無法確認就不顯示顏色選項。
+- 標題含不同顏色而原始名稱不同的商品不會合併，符合嚴格比對規則。
+
+## 5. 相關關鍵字
+
+- 穿搭與購物兩次搜尋的推薦詞依搜尋順序合併、去重，最多顯示 8 個。
+- 點選推薦詞或搜尋欄下方快速關鍵字，只會附加到目前查詢文字，不會立即送出搜尋。
+- 使用者再次手動按下搜尋後，才會重新執行兩類搜尋。
+
+## 6. 快取
+
+- 搜尋快取識別包含類別與類別查詢詞，穿搭與購物不會互相命中錯誤快取。
+- 快取格式升級為 **V5**，保存商品擷取順序、合併後顏色連結與文章完整證據文字；仍可讀取舊版 V1～V4 快取。
+- 舊版商品證據欄位仍依舊格式規則判斷，不會把缺乏商品自身證據的舊資料直接當成已驗證商品。
+- 分類快取檔案位置：`cache/search_cache_outfit.txt`、`cache/search_cache_shopping.txt`；舊版 `cache/search_cache.txt` 不會被新分類搜尋直接共用。
+
+## 7. 編譯與執行
+
+需求：JDK 17 或更新版本（使用 `java.net.http`、`List.of` 等 API）。請從專案根目錄執行。
+
+### Windows
+
+雙擊 `RUN_WINDOWS.bat`，或在命令列執行：
+
+```bat
+mkdir bin
+for /r src %%f in (*.java) do @echo "%%f" >> sources.txt
+javac -encoding UTF-8 -d bin @sources.txt
+ del sources.txt
 java -cp bin Main
 ```
 
-### Tavily API 設定
-
-線上搜尋需設定 `TAVILY_API_KEY` 環境變數，或將 `src/resources/tavily.properties.example` 複製為專案根目錄的 `tavily.properties` 並填入金鑰。桌面介面啟動時會自動搜尋「日系 寬褲」；若本機已有相同查詢快取，會立即顯示，否則執行線上搜尋。搜尋成功的結果會寫入 `cache/search_cache.txt`，重啟後仍可讀取；快取版本 1 的舊商品紀錄會保留，但因缺少商品自身證據標記，不會用於排名或快取回退；版本 2 會保存證據狀態。未命中快取而線上結果不可用時，會退回已載入的本機樹資料。
-
-### 搜尋管線測試
-
-```powershell
-New-Item -ItemType Directory -Force -Path bin | Out-Null
-$sourceFiles = Get-ChildItem -Path src -Recurse -Filter *.java | ForEach-Object { $_.FullName }
-javac -encoding UTF-8 -d bin ($sourceFiles + (Get-ChildItem -Path . -Filter SearchPipelineTest.java | ForEach-Object { $_.FullName }))
-java -ea -cp bin SearchPipelineTest
-java -ea -cp bin crawler.TavilySearcherParsingTest
-```
-
-### Bash
+### macOS／Linux
 
 ```bash
-mkdir -p bin
-javac -encoding UTF-8 -d bin src/model/*.java src/tree/*.java src/crawler/*.java src/controller/*.java src/ui/*.java src/Main.java
-java -cp bin Main
+chmod +x run.sh
+./run.sh
 ```
+
+### 設定 Tavily API Key
+
+線上搜尋需要自己的 Tavily API Key。將根目錄 `tavily.properties.example` 複製成 `tavily.properties`，填入：
+
+```properties
+tavily.api.key=YOUR_TAVILY_API_KEY
+```
+
+也可設定環境變數 `TAVILY_API_KEY`。沒有設定金鑰時，程式仍可啟動，但線上搜尋會顯示設定錯誤；離線測試使用假搜尋器或本機測試伺服器，不需要真實金鑰。
+
+## 8. 離線測試
+
+Windows 可執行 `TEST_WINDOWS.bat`。macOS／Linux 可執行：
+
+```bash
+chmod +x test.sh
+./test.sh
+```
+
+測試涵蓋搜尋管線、Tavily 回應解析、候選查詢順序與 30 個不同網址上限、同款商品合併規則、V5 快取文章證據與商品顏色連結保存、兩類搜尋隔離與部分失敗、Tab 數量與切換、商品／文章相關性與舊快取相容性。
+
+**測試限制**：目前完成的是離線自動測試與 GUI 啟動測試；未使用真實 Tavily API Key 執行線上搜尋，因此實際網站當下的回傳筆數、網站反爬限制與即時相關性仍需在有 API Key 的環境中驗證。

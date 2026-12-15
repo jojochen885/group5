@@ -1,6 +1,7 @@
 package ui;
 
 import controller.SearchResponse;
+import controller.CategorySearchResponse;
 import model.Keyword;
 import model.Product;
 import model.Article;
@@ -22,10 +23,23 @@ import java.util.List;
  */
 public class MainFrame extends JFrame {
     private JTextField keywordField;
+    private JButton searchButton;
 
     private JLabel statusLabel;
     private JPanel relatedKeywordsPanel;
-    private JPanel cardsGridPanel;
+    private JPanel outfitResultsPanel;
+    private JPanel shoppingResultsPanel;
+    private JPanel allResultsPanel;
+    private JPanel resultCardsContainer;
+    private JScrollPane allScrollPane;
+    private JScrollPane outfitScrollPane;
+    private JScrollPane shoppingScrollPane;
+    private java.awt.CardLayout resultCardLayout;
+    private JButton outfitTabButton;
+    private JButton shoppingTabButton;
+    private JButton allTabButton;
+    private CategorySearchResponse lastCategoryResults;
+    private String selectedTab = "all";
     private ClothingUIMediator mediator;
     private Runnable searchAction;
     private boolean searchInProgress;
@@ -99,12 +113,12 @@ public class MainFrame extends JFrame {
         keywordField.setForeground(TEXT_PRIMARY);
         keywordField.setToolTipText("輸入穿搭關鍵字，例如：日系 寬褲、白色 長裙、UNIQLO 外套");
 
-        RoundedButton searchBtn = new RoundedButton("搜尋穿搭", ACCENT_CARAMEL, ACCENT_HOVER, Color.WHITE, 18);
-        searchBtn.setFont(getCustomFont(Font.BOLD, 13));
-        searchBtn.setPreferredSize(new Dimension(96, 34));
+        searchButton = new RoundedButton("搜尋穿搭", ACCENT_CARAMEL, ACCENT_HOVER, Color.WHITE, 18);
+        searchButton.setFont(getCustomFont(Font.BOLD, 13));
+        searchButton.setPreferredSize(new Dimension(96, 34));
 
         searchBarWrapper.add(keywordField, BorderLayout.CENTER);
-        searchBarWrapper.add(searchBtn, BorderLayout.EAST);
+        searchBarWrapper.add(searchButton, BorderLayout.EAST);
 
         JPanel rightHeaderAlign = new JPanel(new GridBagLayout());
         rightHeaderAlign.setOpaque(false);
@@ -114,73 +128,92 @@ public class MainFrame extends JFrame {
         root.add(header, BorderLayout.NORTH);
 
         // 2. 主體搜尋結果區（以搜尋引擎為主的單欄全寬版面）
-        JPanel bodyContainer = new JPanel(new BorderLayout());
+        // 原本左側篩選邊欄、韓文／日文勾選與雙欄卡片已依需求移除；保留原有全寬卡片風格，新增快速關鍵字與分類 Tab。
+        JPanel bodyContainer = new JPanel(new BorderLayout(0, 12));
         bodyContainer.setBackground(BG_CREAM);
-        bodyContainer.setBorder(new EmptyBorder(20, 32, 20, 32));
+        bodyContainer.setBorder(new EmptyBorder(16, 32, 20, 32));
 
-        JPanel rightContent = new JPanel(new BorderLayout(0, 12));
-        rightContent.setOpaque(false);
+        JPanel contentHeader = new JPanel();
+        contentHeader.setLayout(new BoxLayout(contentHeader, BoxLayout.Y_AXIS));
+        contentHeader.setOpaque(false);
+
+        JPanel quickKeywords = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        quickKeywords.setOpaque(false);
+        String[] quickTerms = {"日系", "韓系", "簡約", "穿搭", "網購"};
+        for (String term : quickTerms) {
+            RoundedButton quick = new RoundedButton(
+                    term, Color.WHITE, new Color(229, 211, 193), ACCENT_CARAMEL, 14);
+            quick.setFont(getCustomFont(Font.BOLD, 12));
+            quick.setBorderColor(BORDER_SOFT);
+            quick.addActionListener(e -> appendKeywordToField(term));
+            quickKeywords.add(quick);
+        }
+        quickKeywords.setAlignmentX(Component.LEFT_ALIGNMENT);
+        contentHeader.add(quickKeywords);
 
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setOpaque(false);
         statusBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        statusLabel = new JLabel("在上方輸入穿搭關鍵字並點擊「搜尋穿搭」，探索為你排序的服飾單品");
+        statusLabel = new JLabel("在上方輸入關鍵字並搜尋，探索穿搭靈感與可購買服飾");
         statusLabel.setFont(getCustomFont(Font.PLAIN, 13));
         statusLabel.setForeground(TEXT_SECONDARY);
         statusBar.add(statusLabel, BorderLayout.WEST);
-
-        JPanel rightHeader = new JPanel();
-        rightHeader.setLayout(new BoxLayout(rightHeader, BoxLayout.Y_AXIS));
-        rightHeader.setOpaque(false);
-        rightHeader.add(statusBar);
+        contentHeader.add(statusBar);
 
         relatedKeywordsPanel = new RoundedPanel(16, new Color(248, 242, 234), BORDER_SOFT);
         relatedKeywordsPanel.setLayout(new FlowLayout(FlowLayout.LEFT, 8, 6));
         relatedKeywordsPanel.setBorder(new EmptyBorder(6, 10, 6, 10));
         relatedKeywordsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
         relatedKeywordsPanel.setVisible(false);
-        rightHeader.add(Box.createVerticalStrut(8));
-        rightHeader.add(relatedKeywordsPanel);
+        contentHeader.add(Box.createVerticalStrut(8));
+        contentHeader.add(relatedKeywordsPanel);
 
-        // 單欄網格容器，卡片依序垂直排列並填滿寬度
-        cardsGridPanel = new JPanel(new GridLayout(0, 1, 0, 16));
-        cardsGridPanel.setBackground(BG_CREAM);
+        JPanel tabsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 22, 4));
+        tabsPanel.setOpaque(false);
+        tabsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        outfitTabButton = createTabButton("穿搭 0", "outfit");
+        shoppingTabButton = createTabButton("購物 0", "shopping");
+        allTabButton = createTabButton("全部 0", "all");
+        tabsPanel.add(allTabButton);
+        tabsPanel.add(outfitTabButton);
+        tabsPanel.add(shoppingTabButton);
+        contentHeader.add(Box.createVerticalStrut(8));
+        contentHeader.add(tabsPanel);
 
-        // 包一層 BorderLayout.NORTH 防止卡片在只有 1~2 張時被垂直拉長
-        JPanel gridTopAnchor = new ScrollablePanel(new BorderLayout());
-        gridTopAnchor.setBackground(BG_CREAM);
-        gridTopAnchor.add(cardsGridPanel, BorderLayout.NORTH);
+        outfitResultsPanel = createResultPanel();
+        shoppingResultsPanel = createResultPanel();
+        allResultsPanel = createResultPanel();
+        resultCardLayout = new java.awt.CardLayout();
+        resultCardsContainer = new JPanel(resultCardLayout);
+        resultCardsContainer.setOpaque(false);
+        allScrollPane = wrapResultPanel(allResultsPanel);
+        outfitScrollPane = wrapResultPanel(outfitResultsPanel);
+        shoppingScrollPane = wrapResultPanel(shoppingResultsPanel);
+        resultCardsContainer.add(allScrollPane, "all");
+        resultCardsContainer.add(outfitScrollPane, "outfit");
+        resultCardsContainer.add(shoppingScrollPane, "shopping");
 
-        JScrollPane scrollPane = new JScrollPane(gridTopAnchor);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder());
-        scrollPane.getViewport().setBackground(BG_CREAM);
-        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
-        scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-
-        rightContent.add(rightHeader, BorderLayout.NORTH);
-        rightContent.add(scrollPane, BorderLayout.CENTER);
-
-        bodyContainer.add(rightContent, BorderLayout.CENTER);
+        bodyContainer.add(contentHeader, BorderLayout.NORTH);
+        bodyContainer.add(resultCardsContainer, BorderLayout.CENTER);
         root.add(bodyContainer, BorderLayout.CENTER);
 
         // 預設顯示空白歡迎導引卡片
         renderWelcomeState();
 
         // 3. 事件監聽綁定
+        // 一次提交執行穿搭與購物兩次獨立搜尋。
         Runnable doSearch = () -> {
-            if (searchInProgress) {
-                return;
-            }
+            if (searchInProgress) return;
             if (getKeywordText().isEmpty()) {
-                statusLabel.setText("請輸入穿搭關鍵字後再進行搜尋");
-                renderWelcomeState();
+                statusLabel.setText("請先輸入搜尋關鍵字");
                 return;
             }
             searchInProgress = true;
-            statusLabel.setText("正在搜尋服飾商品...");
-            new SwingWorker<SearchResponse, Void>() {
+            setSearchControlsEnabled(false);
+            statusLabel.setText("正在搜尋穿搭與購物結果；完成後即可切換分類...");
+            new SwingWorker<CategorySearchResponse, Void>() {
                 @Override
-                protected SearchResponse doInBackground() {
+                protected CategorySearchResponse doInBackground() {
                     return mediator.onSearchAction();
                 }
 
@@ -197,118 +230,315 @@ public class MainFrame extends JFrame {
                         String errorMessage = "搜尋失敗：" + cause.getClass().getSimpleName()
                                 + "：" + cause.getMessage();
                         statusLabel.setText(errorMessage);
-                        JOptionPane.showMessageDialog(MainFrame.this,
-                                errorMessage, "搜尋錯誤", JOptionPane.ERROR_MESSAGE);
+                        renderGlobalError(errorMessage);
                     } finally {
                         searchInProgress = false;
+                        setSearchControlsEnabled(true);
                     }
                 }
             }.execute();
         };
         searchAction = doSearch;
 
-        searchBtn.addActionListener(e -> doSearch.run());
-        keywordField.addKeyListener(new KeyAdapter() {
-            @Override
-            public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_ENTER) {
-                    doSearch.run();
-                }
+        searchButton.addActionListener(e -> doSearch.run());
+        keywordField.addActionListener(e -> doSearch.run());
+        updateTabStyles();
+    }
+
+    // 讓結果內容寬度跟隨 JScrollPane viewport，避免長標題／網址撐寬整個畫面。
+    private static class ResultScrollablePanel extends JPanel implements Scrollable {
+        ResultScrollablePanel() { super(); }
+        @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        @Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 16; }
+        @Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return Math.max(visibleRect.height - 16, 16);
+        }
+        @Override public boolean getScrollableTracksViewportWidth() { return true; }
+        @Override public boolean getScrollableTracksViewportHeight() { return false; }
+    }
+
+    // 單欄網格容器，卡片依序垂直排列並填滿寬度；各 Tab 分別保留自己的結果。
+    private JPanel createResultPanel() {
+        // The viewport must own the available width. Without Scrollable width tracking,
+        // long titles/URLs make the view wider than the window and clip card actions.
+        JPanel panel = new ResultScrollablePanel();
+        panel.setBackground(BG_CREAM);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        return panel;
+    }
+
+    // 包一層 BorderLayout.NORTH 防止卡片在只有 1~2 張時被垂直拉長。
+    private JScrollPane wrapResultPanel(JPanel panel) {
+        JScrollPane scrollPane = new JScrollPane(panel);
+        scrollPane.setBorder(BorderFactory.createEmptyBorder());
+        scrollPane.getViewport().setBackground(BG_CREAM);
+        scrollPane.getVerticalScrollBar().setUnitIncrement(16);
+        scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        return scrollPane;
+    }
+
+    private JButton createTabButton(String text, String tabKey) {
+        JButton button = new JButton(text);
+        button.setFont(getCustomFont(Font.PLAIN, 14));
+        button.setForeground(TEXT_SECONDARY);
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setFocusPainted(false);
+        button.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 2, 0, BG_CREAM),
+                new EmptyBorder(8, 2, 7, 2)));
+        button.addActionListener(e -> selectTab(tabKey));
+        button.addMouseListener(new MouseAdapter() {
+            @Override public void mouseEntered(MouseEvent e) {
+                if (!tabKey.equals(selectedTab)) button.setForeground(TEXT_PRIMARY);
+            }
+            @Override public void mouseExited(MouseEvent e) {
+                if (!tabKey.equals(selectedTab)) button.setForeground(TEXT_SECONDARY);
             }
         });
+        return button;
+    }
+
+    private void selectTab(String tabKey) {
+        if (searchInProgress) return;
+        selectedTab = tabKey;
+        resultCardLayout.show(resultCardsContainer, tabKey);
+        updateTabStyles();
+    }
+
+    private void updateTabStyles() {
+        styleTabButton(allTabButton, "all");
+        styleTabButton(outfitTabButton, "outfit");
+        styleTabButton(shoppingTabButton, "shopping");
+    }
+
+    private void styleTabButton(JButton button, String tabKey) {
+        if (button == null) return;
+        boolean selected = tabKey.equals(selectedTab);
+        button.setForeground(selected ? TEXT_PRIMARY : TEXT_SECONDARY);
+        button.setFont(getCustomFont(selected ? Font.BOLD : Font.PLAIN, 14));
+        button.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 2, 0,
+                        selected ? ACCENT_CARAMEL : BG_CREAM),
+                new EmptyBorder(8, 2, 7, 2)));
+    }
+
+    private void setSearchControlsEnabled(boolean enabled) {
+        keywordField.setEnabled(enabled);
+        searchButton.setEnabled(enabled);
+        outfitTabButton.setEnabled(enabled);
+        shoppingTabButton.setEnabled(enabled);
+        allTabButton.setEnabled(enabled);
+    }
+
+    private void appendKeywordToField(String keyword) {
+        if (keyword == null || keyword.isBlank() || searchInProgress) return;
+        String current = keywordField.getText() == null ? "" : keywordField.getText().trim();
+        if (!current.contains(keyword)) {
+            keywordField.setText(current.isEmpty() ? keyword : current + " " + keyword);
+        }
+        keywordField.requestFocusInWindow();
+        keywordField.setCaretPosition(keywordField.getText().length());
     }
 
     private void renderWelcomeState() {
         updateRelatedKeywords(java.util.Collections.emptyList());
-        cardsGridPanel.removeAll();
-        cardsGridPanel.setLayout(new BorderLayout());
-
-        RoundedPanel welcomeCard = new RoundedPanel(20, BG_CARD, BORDER_SOFT);
-        welcomeCard.setLayout(new BoxLayout(welcomeCard, BoxLayout.Y_AXIS));
-        welcomeCard.setBorder(new EmptyBorder(48, 32, 48, 32));
-
-        JLabel title = new JLabel("探索專屬於你的日系穿搭靈感");
-        title.setFont(getCustomFont(Font.BOLD, 18));
-        title.setForeground(TEXT_PRIMARY);
-        title.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-        JLabel hint = new JLabel("試試在上方搜尋框輸入「日系 寬褲」、「白色 長裙」或「韓系 外套」開始檢索！");
-        hint.setFont(getCustomFont(Font.PLAIN, 13));
-        hint.setForeground(TEXT_SECONDARY);
-        hint.setBorder(new EmptyBorder(10, 0, 0, 0));
-        hint.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-        welcomeCard.add(title);
-        welcomeCard.add(hint);
-        cardsGridPanel.add(welcomeCard, BorderLayout.CENTER);
-
-        cardsGridPanel.revalidate();
-        cardsGridPanel.repaint();
+        renderEmptyPanel(allResultsPanel, "探索專屬於你的服飾靈感",
+                "輸入「日系 寬褲」、「白色 長裙」或品牌名稱開始搜尋。", false);
+        renderEmptyPanel(outfitResultsPanel, "尚未搜尋穿搭內容", "搜尋後會顯示穿搭靈感、人物造型與服裝介紹。", false);
+        renderEmptyPanel(shoppingResultsPanel, "尚未搜尋購物商品", "搜尋後會顯示可前往商品頁的服飾單品。", false);
+        selectedTab = "all";
+        resultCardLayout.show(resultCardsContainer, "all");
+        updateTabCounts(0, 0, 0);
+        updateTabStyles();
     }
 
-    private void renderResults(SearchResponse response) {
-        List<ClothingItem> results = response != null
-                ? response.getResults()
-                : java.util.Collections.emptyList();
-        List<Article> articles = response != null
-                ? response.getArticles()
-                : java.util.Collections.emptyList();
-        List<String> relatedKeywords = response != null
-                ? response.getRelatedKeywords()
-                : java.util.Collections.emptyList();
-        updateRelatedKeywords(relatedKeywords);
-        String cacheText = response != null && response.isFromCache() ? "（使用本機快取）" : "";
-        cardsGridPanel.removeAll();
+    private void renderResults(CategorySearchResponse response) {
+        lastCategoryResults = response;
+        SearchResponse outfit = response == null ? null : response.getOutfit();
+        SearchResponse shopping = response == null ? null : response.getShopping();
 
-        if ((results == null || results.isEmpty()) && (articles == null || articles.isEmpty())) {
-            statusLabel.setText("搜尋完成：共找到 0 筆商品或相關文章"
-                    + cacheText);
-            cardsGridPanel.setLayout(new BorderLayout());
+        List<Article> outfitArticles = deduplicateArticles(
+                outfit == null ? java.util.Collections.emptyList() : outfit.getArticles(), 10);
+        List<ClothingItem> shoppingProducts = deduplicateProducts(
+                shopping == null ? java.util.Collections.emptyList() : shopping.getResults(), 10);
+        List<String> related = response == null
+                ? java.util.Collections.emptyList() : response.getRelatedKeywords();
+        updateRelatedKeywords(related);
 
-            RoundedPanel emptyCard = new RoundedPanel(20, BG_CARD, BORDER_SOFT);
-            emptyCard.setLayout(new BoxLayout(emptyCard, BoxLayout.Y_AXIS));
-            emptyCard.setBorder(new EmptyBorder(36, 32, 36, 32));
+        renderCategoryPanel(outfitResultsPanel, outfitArticles, null,
+                outfit == null || !outfit.isSuccessful(),
+                outfit == null ? "穿搭搜尋沒有回應。" : outfit.getErrorMessage(),
+                "目前沒有找到相關穿搭內容", "可以嘗試加入人物、風格或場合等關鍵字。");
+        renderCategoryPanel(shoppingResultsPanel, null, shoppingProducts,
+                shopping == null || !shopping.isSuccessful(),
+                shopping == null ? "購物搜尋沒有回應。" : shopping.getErrorMessage(),
+                "目前沒有找到可用的服飾商品", "可以嘗試加入品牌、品類、顏色或材質等關鍵字。 ");
 
-            JLabel msg = new JLabel("目前沒有完全符合的單品");
-            msg.setFont(getCustomFont(Font.BOLD, 16));
-            msg.setForeground(TEXT_PRIMARY);
-            msg.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-            JLabel sub = new JLabel("建議精簡搜尋條件，或改用「長裙」、「白色」等核心詞彙重新搜尋。");
-            sub.setFont(getCustomFont(Font.PLAIN, 13));
-            sub.setForeground(TEXT_SECONDARY);
-            sub.setBorder(new EmptyBorder(8, 0, 0, 0));
-            sub.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-            emptyCard.add(msg);
-            emptyCard.add(sub);
-            cardsGridPanel.add(emptyCard, BorderLayout.CENTER);
-
-            cardsGridPanel.revalidate();
-            cardsGridPanel.repaint();
-            return;
+        // 切換為單欄卡片網格排版，依購物在前、穿搭在後的順序呈現。
+        allResultsPanel.removeAll();
+        allResultsPanel.setLayout(new BoxLayout(allResultsPanel, BoxLayout.Y_AXIS));
+        if ((outfit == null || !outfit.isSuccessful()) || (shopping == null || !shopping.isSuccessful())) {
+            StringBuilder warning = new StringBuilder();
+            if (shopping == null || !shopping.isSuccessful()) warning.append("購物搜尋暫時失敗；");
+            if (outfit == null || !outfit.isSuccessful()) warning.append("穿搭搜尋暫時失敗；");
+            allResultsPanel.add(createNoticeCard(warning.toString(), true));
         }
-
-        // 切換為單欄卡片網格排版
-        cardsGridPanel.setLayout(new GridLayout(0, 1, 0, 16));
-        statusLabel.setText(String.format(
-                "搜尋完成：商品 %d 筆，相關文章 %d 筆%s",
-                results.size(), articles.size(), cacheText));
-
-        double maxScore = results.isEmpty()
-                ? 1.0
-                : (results.get(0).getSum() > 0 ? results.get(0).getSum() : 1.0);
-
         int rank = 1;
-        for (ClothingItem item : results) {
-            cardsGridPanel.add(createProductCard(item, rank++, maxScore));
+        double maxScore = shoppingProducts.isEmpty() || shoppingProducts.get(0).getSum() <= 0
+                ? 1.0 : shoppingProducts.get(0).getSum();
+        for (ClothingItem item : shoppingProducts) allResultsPanel.add(createProductCard(item, rank++, maxScore));
+        int outfitRank = 1;
+        for (Article article : outfitArticles) allResultsPanel.add(createArticleCard(article, outfitRank++));
+        if (shoppingProducts.isEmpty() && outfitArticles.isEmpty()) {
+            String error = "";
+            if (shopping == null) error = "購物搜尋沒有回應。";
+            else if (!shopping.isSuccessful()) error = shopping.getErrorMessage();
+            if (outfit == null) {
+                error = error.isBlank() ? "穿搭搜尋沒有回應。" : error + "；穿搭搜尋沒有回應。";
+            } else if (!outfit.isSuccessful() && !outfit.getErrorMessage().isBlank()) {
+                error = error.isBlank() ? outfit.getErrorMessage() : error + "；" + outfit.getErrorMessage();
+            }
+            allResultsPanel.add(createNoticeCard(error.isBlank()
+                    ? "目前沒有找到符合條件的穿搭或購物結果。" : error, true));
         }
-        for (Article article : articles) {
-            cardsGridPanel.add(createArticleCard(article));
-        }
+        allResultsPanel.revalidate();
+        allResultsPanel.repaint();
 
-        cardsGridPanel.revalidate();
-        cardsGridPanel.repaint();
+        updateTabCounts(outfitArticles.size(), shoppingProducts.size(),
+                outfitArticles.size() + shoppingProducts.size());
+        String cacheText = (outfit != null && outfit.isFromCache())
+                || (shopping != null && shopping.isFromCache()) ? "（部分使用本機快取）" : "";
+        statusLabel.setText(String.format("搜尋完成：全部 %d 筆（穿搭 %d／購物 %d）%s",
+                outfitArticles.size() + shoppingProducts.size(), outfitArticles.size(),
+                shoppingProducts.size(), cacheText));
+
+        // Every completed submission returns to the All tab, regardless of previous selection.
+        selectedTab = "all";
+        resultCardLayout.show(resultCardsContainer, "all");
+        updateTabStyles();
+        SwingUtilities.invokeLater(() -> {
+            if (allScrollPane != null) allScrollPane.getVerticalScrollBar().setValue(0);
+            if (outfitScrollPane != null) outfitScrollPane.getVerticalScrollBar().setValue(0);
+            if (shoppingScrollPane != null) shoppingScrollPane.getVerticalScrollBar().setValue(0);
+        });
+    }
+
+    private List<Article> deduplicateArticles(List<Article> source, int limit) {
+        java.util.LinkedHashMap<String, Article> unique = new java.util.LinkedHashMap<>();
+        if (source != null) for (Article article : source) {
+            if (article == null) continue;
+            String key = normalizeContentUrl(article.getUrl());
+            if (key.isBlank()) key = "title:" + article.getTitle();
+            unique.putIfAbsent(key, article);
+        }
+        List<Article> result = new ArrayList<>(unique.values());
+        if (result.size() > limit) return new ArrayList<>(result.subList(0, limit));
+        return result;
+    }
+
+    private List<ClothingItem> deduplicateProducts(List<ClothingItem> source, int limit) {
+        java.util.LinkedHashMap<String, ClothingItem> unique = new java.util.LinkedHashMap<>();
+        if (source != null) for (ClothingItem item : source) {
+            if (item == null) continue;
+            String key = normalizeContentUrl(item.getUrl());
+            if (key.isBlank()) key = "title:" + item.getName();
+            unique.putIfAbsent(key, item);
+        }
+        List<ClothingItem> result = new ArrayList<>(unique.values());
+        if (result.size() > limit) return new ArrayList<>(result.subList(0, limit));
+        return result;
+    }
+
+    private String normalizeContentUrl(String url) {
+        if (url == null || url.isBlank()) return "";
+        try {
+            java.net.URI uri = java.net.URI.create(url.trim()).normalize();
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            if (path.endsWith("/") && path.length() > 1) path = path.substring(0, path.length() - 1);
+            List<String> queryParts = new ArrayList<>();
+            if (uri.getRawQuery() != null) {
+                for (String part : uri.getRawQuery().split("&")) {
+                    String key = part.contains("=") ? part.substring(0, part.indexOf('=')) : part;
+                    String lower = key.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.startsWith("utm_") || lower.equals("fbclid") || lower.equals("gclid")
+                            || lower.equals("dclid") || lower.equals("ref") || lower.equals("referrer")) continue;
+                    queryParts.add(part);
+                }
+            }
+            java.util.Collections.sort(queryParts);
+            return uri.getHost().toLowerCase(java.util.Locale.ROOT) + path
+                    + (queryParts.isEmpty() ? "" : "?" + String.join("&", queryParts));
+        } catch (Exception e) {
+            return url.trim();
+        }
+    }
+
+    private void renderCategoryPanel(
+            JPanel panel, List<Article> articles, List<ClothingItem> products,
+            boolean failed, String errorMessage, String emptyTitle, String emptyHint) {
+        panel.removeAll();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        int count = 0;
+        if (articles != null) {
+            int articleRank = 1;
+            for (Article article : articles) { panel.add(createArticleCard(article, articleRank++)); count++; }
+        }
+        if (products != null) {
+            double maxScore = products.isEmpty() || products.get(0).getSum() <= 0
+                    ? 1.0 : products.get(0).getSum();
+            int rank = 1;
+            for (ClothingItem item : products) { panel.add(createProductCard(item, rank++, maxScore)); count++; }
+        }
+        if (count == 0) {
+            panel.add(createNoticeCard(failed && errorMessage != null && !errorMessage.isBlank()
+                    ? errorMessage : emptyTitle, failed));
+            if (!failed) panel.add(createNoticeCard(emptyHint, false));
+        }
+        panel.revalidate();
+        panel.repaint();
+    }
+
+    private JPanel createNoticeCard(String message, boolean warning) {
+        RoundedPanel card = new RoundedPanel(18, BG_CARD, BORDER_SOFT);
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setBorder(new EmptyBorder(28, 28, 28, 28));
+        JLabel label = new JLabel("<html>" + (message == null ? "" : message)
+                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") + "</html>");
+        label.setFont(getCustomFont(Font.BOLD, 14));
+        label.setForeground(warning ? new Color(150, 92, 64) : TEXT_PRIMARY);
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        label.setMinimumSize(new Dimension(0, 20));
+        label.setMaximumSize(new Dimension(Integer.MAX_VALUE, 80));
+        card.add(label);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return card;
+    }
+
+    private void renderEmptyPanel(JPanel panel, String title, String hint, boolean warning) {
+        panel.removeAll();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.add(createNoticeCard(title, warning));
+        panel.add(createNoticeCard(hint, false));
+        panel.revalidate();
+        panel.repaint();
+    }
+
+    private void renderGlobalError(String errorMessage) {
+        renderEmptyPanel(allResultsPanel, "搜尋失敗", errorMessage, true);
+        renderEmptyPanel(outfitResultsPanel, "穿搭搜尋失敗", errorMessage, true);
+        renderEmptyPanel(shoppingResultsPanel, "購物搜尋失敗", errorMessage, true);
+        updateTabCounts(0, 0, 0);
+        selectedTab = "all";
+        resultCardLayout.show(resultCardsContainer, "all");
+        updateTabStyles();
+    }
+
+    private void updateTabCounts(int outfitCount, int shoppingCount, int allCount) {
+        outfitTabButton.setText("穿搭 " + outfitCount);
+        shoppingTabButton.setText("購物 " + shoppingCount);
+        allTabButton.setText("全部 " + allCount);
     }
 
     private void updateRelatedKeywords(List<String> keywords) {
@@ -322,7 +552,7 @@ public class MainFrame extends JFrame {
             return;
         }
 
-        JLabel heading = new JLabel("相關推薦｜點選關鍵字直接搜尋");
+        JLabel heading = new JLabel("相關推薦｜點選關鍵字加入搜尋條件");
         heading.setFont(getCustomFont(Font.BOLD, 12));
         heading.setForeground(TEXT_PRIMARY);
         relatedKeywordsPanel.add(heading);
@@ -337,10 +567,7 @@ public class MainFrame extends JFrame {
             keywordButton.setHoverTextColor(ACCENT_CARAMEL);
             keywordButton.setBorderColor(new Color(220, 205, 190));
             keywordButton.setMargin(new Insets(5, 12, 5, 12));
-            keywordButton.addActionListener(e -> {
-                keywordField.setText(keyword);
-                searchAction.run();
-            });
+            keywordButton.addActionListener(e -> appendKeywordToField(keyword));
             relatedKeywordsPanel.add(keywordButton);
         }
 
@@ -351,54 +578,135 @@ public class MainFrame extends JFrame {
         relatedKeywordsPanel.repaint();
     }
 
-    private JPanel createArticleCard(Article article) {
+    private JPanel createArticleCard(Article article, int rank) {
         RoundedPanel card = new RoundedPanel(18, BG_CARD, BORDER_SOFT);
-        card.setLayout(new BorderLayout(0, 8));
+        card.setLayout(new BorderLayout(0, 9));
         card.setBorder(new EmptyBorder(16, 18, 16, 18));
 
-        JLabel typeLabel = new JLabel("服裝介紹文章");
-        typeLabel.setFont(getCustomFont(Font.BOLD, 11));
-        typeLabel.setForeground(ACCENT_CARAMEL);
+        JPanel topRow = new JPanel(new BorderLayout());
+        topRow.setOpaque(false);
+        Color badgeColor = rank == 1 ? ACCENT_CARAMEL
+                : (rank == 2 ? new Color(162, 148, 134) : new Color(192, 182, 171));
+        RoundedPanel rankBadge = new RoundedPanel(12, badgeColor, null);
+        rankBadge.setBorder(new EmptyBorder(3, 10, 3, 10));
+        JLabel rankLabel = new JLabel("TOP " + rank);
+        rankLabel.setFont(getCustomFont(Font.BOLD, 11));
+        rankLabel.setForeground(Color.WHITE);
+        rankBadge.add(rankLabel);
+        JLabel scoreLabel = new JLabel(String.format("加權總分 %.1f / 100", article.getRankingScore()));
+        scoreLabel.setFont(getCustomFont(Font.BOLD, 13));
+        scoreLabel.setForeground(ACCENT_CARAMEL);
+        topRow.add(rankBadge, BorderLayout.WEST);
+        topRow.add(scoreLabel, BorderLayout.EAST);
 
         JPanel middle = new JPanel();
         middle.setLayout(new BoxLayout(middle, BoxLayout.Y_AXIS));
         middle.setOpaque(false);
-
+        JLabel typeLabel = new JLabel("服裝介紹文章");
+        typeLabel.setFont(getCustomFont(Font.BOLD, 11));
+        typeLabel.setForeground(ACCENT_CARAMEL);
+        typeLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel title = new JLabel(article.getTitle());
         title.setFont(getCustomFont(Font.BOLD, 16));
         title.setForeground(TEXT_PRIMARY);
         title.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        String summary = article.getSummary();
-        if (summary.length() > 320) summary = summary.substring(0, 320) + "...";
-        JLabel summaryLabel = new JLabel("<html>" + summary
-                .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                + "</html>");
+        title.setMinimumSize(new Dimension(0, 22));
+        String summary = article.getSummary() == null ? "" : article.getSummary();
+        if (summary.length() > 240) summary = summary.substring(0, 240) + "...";
+        JTextArea summaryLabel = new JTextArea(summary);
         summaryLabel.setFont(getCustomFont(Font.PLAIN, 12));
         summaryLabel.setForeground(TEXT_SECONDARY);
+        summaryLabel.setOpaque(false);
+        summaryLabel.setEditable(false);
+        summaryLabel.setFocusable(false);
+        summaryLabel.setLineWrap(true);
+        summaryLabel.setWrapStyleWord(true);
         summaryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel sourceLabel = new JLabel(article.getSource());
-        sourceLabel.setFont(getCustomFont(Font.PLAIN, 11));
-        sourceLabel.setForeground(TEXT_SECONDARY);
-        sourceLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
+        summaryLabel.setMinimumSize(new Dimension(0, 30));
+        summaryLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
+        ScoreProgressBar progressBar = new ScoreProgressBar(
+                Math.max(0.0, Math.min(1.0, article.getRankingScore() / 100.0)));
+        progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
+        progressBar.setPreferredSize(new Dimension(200, 8));
+        JPanel tags = createKeywordPills(article.getMatchedKeywords());
+        middle.add(typeLabel);
+        middle.add(Box.createVerticalStrut(3));
         middle.add(title);
         middle.add(Box.createVerticalStrut(6));
         middle.add(summaryLabel);
-        middle.add(Box.createVerticalStrut(6));
-        middle.add(sourceLabel);
+        middle.add(Box.createVerticalStrut(8));
+        middle.add(progressBar);
+        middle.add(Box.createVerticalStrut(5));
+        middle.add(tags);
 
+        JPanel bottom = new JPanel(new BorderLayout(8, 0));
+        bottom.setOpaque(false);
+        JLabel url = new JLabel(article.getUrl());
+        url.setMinimumSize(new Dimension(0, 18));
+        url.setFont(getCustomFont(Font.PLAIN, 11));
+        url.setForeground(new Color(120, 85, 58));
+        url.setToolTipText(article.getUrl());
         RoundedButton openButton = new RoundedButton(
-                "開啟文章", ACCENT_CARAMEL, ACCENT_HOVER, Color.WHITE, 14);
+                "前往網誌 →", PILL_BG, ACCENT_CARAMEL, PILL_TEXT, 14);
         openButton.setFont(getCustomFont(Font.BOLD, 12));
-        openButton.setPreferredSize(new Dimension(96, 34));
+        openButton.setPreferredSize(new Dimension(112, 30));
         openButton.addActionListener(e -> openBrowser(article.getUrl()));
+        bottom.add(url, BorderLayout.CENTER);
+        bottom.add(openButton, BorderLayout.EAST);
 
-        card.add(typeLabel, BorderLayout.NORTH);
+        card.add(topRow, BorderLayout.NORTH);
         card.add(middle, BorderLayout.CENTER);
-        card.add(openButton, BorderLayout.EAST);
+        card.add(bottom, BorderLayout.SOUTH);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 260));
         return card;
+    }
+
+    /** 建立單行圓角關鍵字標籤，恢復原本的底色、外框與膠囊視覺。 */
+    private JPanel createKeywordPills(List<Keyword> keywords) {
+        JPanel pills = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        pills.setOpaque(false);
+        pills.setAlignmentX(Component.LEFT_ALIGNMENT);
+        pills.setMinimumSize(new Dimension(0, 26));
+        pills.setPreferredSize(new Dimension(200, 26));
+        pills.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+
+        if (keywords == null || keywords.isEmpty()) return pills;
+        List<Keyword> sorted = new ArrayList<>(keywords);
+        sorted.removeIf(keyword -> keyword == null || keyword.getCount() <= 0);
+        sorted.sort((a, b) -> Double.compare(b.getWeight(), a.getWeight()));
+
+        StringBuilder allEvidence = new StringBuilder();
+        for (Keyword keyword : sorted) {
+            double score = keyword.getWeight() * Math.min(1.0, keyword.getCount());
+            String labelText = "#" + keyword.getName() + " +" + String.format("%.1f", score);
+            if (allEvidence.length() > 0) allEvidence.append("、");
+            allEvidence.append(labelText);
+
+            RoundedPanel pill = new RoundedPanel(10, PILL_BG, new Color(229, 211, 193));
+            pill.setLayout(new BorderLayout());
+            pill.setBorder(new EmptyBorder(3, 9, 3, 9));
+            JLabel label = new JLabel(labelText);
+            label.setFont(getCustomFont(Font.BOLD, 11));
+            label.setForeground(PILL_TEXT);
+            pill.add(label, BorderLayout.CENTER);
+            pill.setToolTipText(labelText);
+            pills.add(pill);
+        }
+        pills.setToolTipText(allEvidence.toString());
+        return pills;
+    }
+
+    private double normalizedProductScore(ClothingItem item) {
+        if (item == null || item.getKeywords() == null) return 0;
+        double totalWeight = 0, matchedWeight = 0;
+        for (Keyword keyword : item.getKeywords()) {
+            if (keyword == null) continue;
+            totalWeight += keyword.getWeight();
+            if (keyword.getCount() > 0) matchedWeight += keyword.getWeight();
+        }
+        return totalWeight <= 0 ? 0 : 100.0 * matchedWeight / totalWeight;
     }
 
     private JPanel createProductCard(ClothingItem item, int rank, double maxScore) {
@@ -419,7 +727,8 @@ public class MainFrame extends JFrame {
         rankLabel.setForeground(Color.WHITE);
         rankBadge.add(rankLabel);
 
-        JLabel scoreLabel = new JLabel(String.format("加權總分 %.1f pt", item.getSum()));
+        double normalizedScore = normalizedProductScore(item);
+        JLabel scoreLabel = new JLabel(String.format("加權總分 %.1f / 100", normalizedScore));
         scoreLabel.setFont(getCustomFont(Font.BOLD, 13));
         scoreLabel.setForeground(ACCENT_CARAMEL);
 
@@ -432,6 +741,7 @@ public class MainFrame extends JFrame {
         middleBox.setOpaque(false);
 
         JLabel nameLabel = new JLabel(item.getName());
+        nameLabel.setMinimumSize(new Dimension(0, 22));
         nameLabel.setFont(getCustomFont(Font.BOLD, 16));
         nameLabel.setForeground(TEXT_PRIMARY);
         nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -442,39 +752,24 @@ public class MainFrame extends JFrame {
         metaLabel.setForeground(TEXT_SECONDARY);
         metaLabel.setBorder(new EmptyBorder(4, 0, 10, 0));
         metaLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        metaLabel.setMinimumSize(new Dimension(0, 22));
 
         // 視覺化匹配進度條（相對於最高分商品的適配比例）
-        double ratio = Math.min(1.0, Math.max(0.08, item.getSum() / maxScore));
+        double ratio = Math.max(0.0, Math.min(1.0, normalizedScore / 100.0));
         ScoreProgressBar progressBar = new ScoreProgressBar(ratio);
         progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
         progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
         progressBar.setPreferredSize(new Dimension(200, 8));
 
-        // 命中關鍵字標籤列（例如：#日系 +3.0、#白色 +2.0）
-        JPanel tagsFlow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        tagsFlow.setOpaque(false);
-        tagsFlow.setBorder(new EmptyBorder(8, -6, 0, 0));
-        tagsFlow.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        List<Keyword> matchedKeywords = item.getKeywords();
-        if (matchedKeywords != null) {
-            for (Keyword kw : matchedKeywords) {
-                if (kw.getScore() > 0) {
-                    RoundedPanel pill = new RoundedPanel(12, PILL_BG, null);
-                    pill.setBorder(new EmptyBorder(2, 8, 2, 8));
-                    JLabel pillText = new JLabel(String.format("#%s +%.0f", kw.getName(), kw.getScore()));
-                    pillText.setFont(getCustomFont(Font.BOLD, 11));
-                    pillText.setForeground(PILL_TEXT);
-                    pill.add(pillText);
-                    tagsFlow.add(pill);
-                }
-            }
-        }
+        // 只顯示商品自身欄位／描述中有證據的關鍵字；單行顯示，依權重由高至低。
+        JPanel tagsLine = createKeywordPills(item.getKeywords());
 
         middleBox.add(nameLabel);
         middleBox.add(metaLabel);
+        JPanel colorLinks = createColorVariantLinks(item.getProduct());
+        if (colorLinks != null) middleBox.add(colorLinks);
         middleBox.add(progressBar);
-        middleBox.add(tagsFlow);
+        middleBox.add(tagsLine);
 
         // 卡片底部：網址預覽 + 圓角「前往商品頁」按鈕
         JPanel bottomRow = new JPanel(new BorderLayout(8, 0));
@@ -482,6 +777,7 @@ public class MainFrame extends JFrame {
         bottomRow.setBorder(new EmptyBorder(4, 0, 0, 0));
 
         JLabel urlLabel = new JLabel(item.getUrl());
+        urlLabel.setMinimumSize(new Dimension(0, 18));
         urlLabel.setFont(getCustomFont(Font.PLAIN, 11));
         urlLabel.setForeground(new Color(120, 85, 58));
         urlLabel.setCursor(new Cursor(Cursor.HAND_CURSOR));
@@ -506,7 +802,36 @@ public class MainFrame extends JFrame {
         card.add(topRow, BorderLayout.NORTH);
         card.add(middleBox, BorderLayout.CENTER);
         card.add(bottomRow, BorderLayout.SOUTH);
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 280));
         return card;
+    }
+
+    private JPanel createColorVariantLinks(Product product) {
+        if (product == null || product.getColorVariants().isEmpty()) return null;
+        JPanel links = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        links.setOpaque(false);
+        links.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel heading = new JLabel("顏色：");
+        heading.setFont(getCustomFont(Font.PLAIN, 11));
+        heading.setForeground(TEXT_SECONDARY);
+        links.add(heading);
+        for (Product.ColorVariant variant : product.getColorVariants()) {
+            JLabel link = new JLabel(variant.getColor());
+            link.setFont(getCustomFont(Font.PLAIN, 11));
+            link.setForeground(new Color(120, 85, 58));
+            link.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            link.setToolTipText("前往「" + variant.getColor() + "」商品頁");
+            link.addMouseListener(new MouseAdapter() {
+                @Override public void mouseClicked(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) openBrowser(variant.getUrl());
+                }
+                @Override public void mouseEntered(MouseEvent e) { link.setText("<html><u>" + variant.getColor() + "</u></html>"); }
+                @Override public void mouseExited(MouseEvent e) { link.setText(variant.getColor()); }
+            });
+            links.add(link);
+        }
+        return links;
     }
 
     private String buildProductMetaText(Product p) {
@@ -548,8 +873,6 @@ public class MainFrame extends JFrame {
         return keywordField.getText().trim();
     }
 
-    public boolean isKoreanChecked() { return false; }
-    public boolean isJapaneseChecked() { return false; }
 
     // ================= 自訂圓角與漸層 UI 元件 =================
 

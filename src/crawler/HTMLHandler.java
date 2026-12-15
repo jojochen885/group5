@@ -728,6 +728,7 @@ public class HTMLHandler {
         article.setSource(hostOf(fetched.getFinalUrl()));
         article.setImageUrl(extractImageUrl(html, fetched.getFinalUrl()));
         article.setRelatedType(pageType == PageType.CATEGORY ? "分類頁" : "穿搭文章");
+        article.setEvidenceText(body);
         article.setFemaleFashionEvidence(
                 hasFemaleFashionEvidence(pageTitle, body));
         return article;
@@ -875,6 +876,33 @@ public class HTMLHandler {
      * TODO (組員 D): 輔助方法 - 將爬取到的網址與文字解析並封裝成 Product 物件
      */
     public Product parseToProduct(String url, String gender, String category) {
+        // Ver.2 的分流設計說明保留於此：依 ScrapeRouter 的站點規則取得商品資料，
+        // 再由一般 HTML／JSON-LD 與頁面欄位補足；不完整欄位不會自行編造。
+        // So Nice product pages are JavaScript-rendered. If the shared GraphQL catalog
+        // has already expanded the category, use its verified title/image/price directly.
+        SoNiceCatalog.Item knownSoNice = getScrapeRouter().knownSoNiceItem(url);
+        if (knownSoNice != null) {
+            Product product = new Product(url, gender == null || gender.isBlank() ? "未指定" : gender,
+                    category == null || category.isBlank() ? "未分類" : category);
+            product.setTitle(knownSoNice.title);
+            product.setBrand("So Nice");
+            product.setImageUrl(knownSoNice.imageUrl);
+            product.setSource("so-nice.com.tw");
+            product.setEvidenceVerified(true);
+            try {
+                product.setPrice(Integer.parseInt(knownSoNice.price.replaceAll("[^0-9]", "")));
+            } catch (Exception ignored) {
+                // GraphQL price may be absent; keep the product rather than inventing a value.
+            }
+            String subCategory = inferSubCategory(knownSoNice.title, category);
+            if (subCategory != null) product.setSubCategory(subCategory);
+            product.setStyles(findProductTerms("", knownSoNice.title, "風格"));
+            product.setColor(findProductTerms("", knownSoNice.title, "顏色"));
+            product.setMaterial(findProductTerms("", knownSoNice.title, "材質"));
+            product.setSize(findProductTerms("", knownSoNice.title, "尺寸"));
+            return product;
+        }
+
         FetchResult fetched = fetchPage(url);
         if (!fetched.isSuccess() || fetched.getHtml().isBlank()) {
             return null;
@@ -933,6 +961,7 @@ public class HTMLHandler {
         product.setSource(host);
         product.setBrand(firstNonBlank(metadata.brand, metadata.openGraphBrand,
                 inferBrand(host, productText)));
+        // So-nice：列表階段若已取得圖片，直接使用列表資料，避免商品頁 JS 載入造成圖片缺失。
         String knownImage = getScrapeRouter().knownImageUrl(pageUrl);
         product.setImageUrl(firstNonBlank(knownImage, imageUrl));
         String structuredSubCategory = findTerms("種類", metadata.category).stream()
@@ -960,6 +989,57 @@ public class HTMLHandler {
                         + ": " + priceValue);
             }
         }
+        return product;
+    }
+
+    /**
+     * Generic fallback for dynamic product pages whose HTML/API parser returned no Product.
+     * It is intentionally conservative: a navigable product-like URL and fashion evidence
+     * are both required before creating a result from Tavily/page text.
+     */
+    public Product parseToProductWithFallback(
+            String url, String gender, String category, String fallbackTitle, String fallbackText) {
+        Product parsed = parseToProduct(url, gender, category);
+        if (parsed != null) return parsed;
+        if (url == null || url.isBlank()) return null;
+        FetchResult fetched = fetchPage(url);
+        String effectiveUrl = fetched.getFinalUrl().isBlank() ? url : fetched.getFinalUrl();
+        String lowerUrl = effectiveUrl.toLowerCase(Locale.ROOT);
+        boolean productLikeUrl = lowerUrl.contains("/product/") || lowerUrl.contains("/products/")
+                || lowerUrl.contains("/item/") || lowerUrl.contains("/p/") || lowerUrl.contains("/pdp/")
+                || lowerUrl.contains("/goodsdetail/") || lowerUrl.contains("/salepage/index/")
+                || lowerUrl.contains("productcode=") || lowerUrl.contains("pid=");
+        if (!productLikeUrl) return null;
+        // A product-looking URL that redirects to a homepage/article must not inherit
+        // the original URL's product identity or Tavily snippet evidence. A canonical
+        // product URL with sparse dynamic HTML may still use the verified text fallback.
+        if (!effectiveUrl.equalsIgnoreCase(url)) {
+            PageType finalPageType = classifyPage(effectiveUrl, fetched.getHtml());
+            if (finalPageType == PageType.BRAND_HOME || finalPageType == PageType.ARTICLE) return null;
+        }
+
+        String title = cleanProductValue(fallbackTitle);
+        String text = (title + " " + (fallbackText == null ? "" : fallbackText)).replaceAll("\\s+", " ").trim();
+        if (title.isBlank()) {
+            title = text.split("[。！？.!?\n]", 2)[0].trim();
+            if (title.length() > 100) title = title.substring(0, 100);
+        }
+        if (title.isBlank() || !isFashionRelatedContent(url, title, text)) return null;
+
+        String host = hostOf(effectiveUrl);
+        Product product = new Product(effectiveUrl,
+                gender == null || gender.isBlank() ? inferGender(url, text) : gender,
+                category == null || category.isBlank() ? "未分類" : category);
+        product.setTitle(title);
+        product.setDescription(fallbackText == null ? "" : fallbackText);
+        product.setBrand(inferBrand(host, text));
+        product.setSource(host);
+        product.setSubCategory(inferSubCategory(text, category));
+        product.setStyles(findProductTerms("", text, "風格"));
+        product.setColor(findProductTerms("", text, "顏色"));
+        product.setMaterial(findProductTerms("", text, "材質"));
+        product.setSize(findProductTerms("", text, "尺寸"));
+        product.setEvidenceVerified(true);
         return product;
     }
 

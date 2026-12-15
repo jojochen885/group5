@@ -1,5 +1,9 @@
 package model;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 public class Article {
     private String title;
     private String url;
@@ -9,6 +13,8 @@ public class Article {
     private String relatedType;
     private double relevanceScore;
     private boolean femaleFashionEvidence;
+    private final List<Keyword> matchedKeywords = new ArrayList<>();
+    private String evidenceText = "";
 
     public Article(String title, String url, String summary) {
         this.title = title != null ? title : "";
@@ -38,6 +44,20 @@ public class Article {
         this.relevanceScore = Double.isFinite(relevanceScore) && relevanceScore > 0
                 ? relevanceScore : 0.0;
     }
+    public String getEvidenceText() { return evidenceText; }
+    public void setEvidenceText(String text) { evidenceText = text == null ? "" : text; }
+    public List<Keyword> getMatchedKeywords() { return Collections.unmodifiableList(matchedKeywords); }
+    public void setMatchedKeywords(List<Keyword> values) {
+        matchedKeywords.clear();
+        if (values != null) for (Keyword keyword : values) {
+            if (keyword == null) continue;
+            Keyword copy = new Keyword(keyword.getName(), keyword.getWeight());
+            copy.setCount(keyword.getCount());
+            matchedKeywords.add(copy);
+        }
+    }
+    public double getRankingScore() { return relevanceScore; }
+    public void setRankingScore(double score) { setRelevanceScore(score); }
     public boolean hasFemaleFashionEvidence() { return femaleFashionEvidence; }
     public void setFemaleFashionEvidence(boolean femaleFashionEvidence) {
         this.femaleFashionEvidence = femaleFashionEvidence;

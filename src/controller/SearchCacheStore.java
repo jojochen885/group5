@@ -20,6 +20,8 @@ public class SearchCacheStore {
     private static final String HEADER_V1 = "WEAR-FINDER-CACHE\t1";
     private static final String HEADER_V2 = "WEAR-FINDER-CACHE\t2";
     private static final String HEADER_V3 = "WEAR-FINDER-CACHE\t3";
+    private static final String HEADER_V4 = "WEAR-FINDER-CACHE\t4";
+    private static final String HEADER_V5 = "WEAR-FINDER-CACHE\t5";
     private static final char LIST_SEPARATOR = '\u001f';
 
     private final Path file;
@@ -42,13 +44,16 @@ public class SearchCacheStore {
             if (lines.isEmpty()
                     || (!HEADER_V1.equals(lines.get(0))
                             && !HEADER_V2.equals(lines.get(0))
-                            && !HEADER_V3.equals(lines.get(0)))) {
+                            && !HEADER_V3.equals(lines.get(0))
+                            && !HEADER_V4.equals(lines.get(0)) && !HEADER_V5.equals(lines.get(0)))) {
                 System.err.println("[SearchCacheStore] Unsupported or empty cache file: " + file);
                 return cache;
             }
             boolean hasProductEvidence = !HEADER_V1.equals(lines.get(0));
-            boolean hasArticleGenderEvidence = HEADER_V3.equals(lines.get(0));
-            parseLines(lines, cache, hasProductEvidence, hasArticleGenderEvidence);
+            boolean hasArticleGenderEvidence = HEADER_V3.equals(lines.get(0)) || HEADER_V4.equals(lines.get(0)) || HEADER_V5.equals(lines.get(0));
+            boolean hasProductVariants = HEADER_V4.equals(lines.get(0)) || HEADER_V5.equals(lines.get(0));
+            boolean hasArticleEvidenceText = HEADER_V5.equals(lines.get(0));
+            parseLines(lines, cache, hasProductEvidence, hasArticleGenderEvidence, hasProductVariants, hasArticleEvidenceText);
         } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println("[SearchCacheStore] Could not load cache " + file + ": " + e.getMessage());
             cache.clear();
@@ -60,7 +65,9 @@ public class SearchCacheStore {
             List<String> lines,
             Map<String, SearchResponse> cache,
             boolean hasProductEvidence,
-            boolean hasArticleGenderEvidence) {
+            boolean hasArticleGenderEvidence,
+            boolean hasProductVariants,
+            boolean hasArticleEvidenceText) {
         String key = null;
         List<String> relatedKeywords = null;
         List<ClothingItem> results = null;
@@ -88,7 +95,7 @@ public class SearchCacheStore {
                     break;
                 case "A":
                     requireEntry(key, articles, lineNumber);
-                    requireFieldCount(fields, hasArticleGenderEvidence ? 8 : 7);
+                    requireFieldCount(fields, hasArticleEvidenceText ? 9 : (hasArticleGenderEvidence ? 8 : 7));
                     Article article = new Article(decode(fields[1]), decode(fields[2]), decode(fields[3]));
                     article.setSource(decode(fields[4]));
                     article.setImageUrl(decode(fields[5]));
@@ -96,6 +103,7 @@ public class SearchCacheStore {
                     if (hasArticleGenderEvidence) {
                         article.setFemaleFashionEvidence(parseBoolean(fields[7]));
                     }
+                    if (hasArticleEvidenceText) article.setEvidenceText(decode(fields[8]));
                     articles.add(article);
                     break;
                 case "I":
@@ -111,7 +119,7 @@ public class SearchCacheStore {
                     currentProduct = null;
                     break;
                 case "D":
-                    requireFieldCount(fields, hasProductEvidence ? 16 : 15);
+                    requireFieldCount(fields, hasProductVariants ? 17 : (hasProductEvidence ? 16 : 15));
                     if (currentItem == null || currentProduct != null) {
                         throw invalidRecord(lineNumber);
                     }
@@ -130,7 +138,13 @@ public class SearchCacheStore {
                     currentProduct.setDescription(decode(fields[14]));
                     currentProduct.setEvidenceVerified(
                             hasProductEvidence && parseBoolean(fields[15]));
+                    if (hasProductVariants) currentProduct.setRetrievalOrder(Integer.parseInt(fields[16]));
                     currentItem.setProduct(currentProduct);
+                    break;
+                case "V":
+                    requireFieldCount(fields, 3);
+                    if (currentProduct == null) throw invalidRecord(lineNumber);
+                    currentProduct.addColorVariant(decode(fields[1]), decode(fields[2]));
                     break;
                 case "K":
                     requireFieldCount(fields, 4);
@@ -206,7 +220,7 @@ public class SearchCacheStore {
             Files.createDirectories(directory);
             temporaryFile = Files.createTempFile(directory, "search-cache-", ".tmp");
             List<String> lines = new ArrayList<>();
-            lines.add(HEADER_V3);
+            lines.add(HEADER_V5);
             for (Map.Entry<String, SearchResponse> entry : cache.entrySet()) {
                 appendResponse(lines, entry.getKey(), entry.getValue());
             }
@@ -242,7 +256,7 @@ public class SearchCacheStore {
             lines.add("A\t" + encode(article.getTitle()) + "\t" + encode(article.getUrl()) + "\t"
                     + encode(article.getSummary()) + "\t" + encode(article.getSource()) + "\t"
                     + encode(article.getImageUrl()) + "\t" + encode(article.getRelatedType()) + "\t"
-                    + article.hasFemaleFashionEvidence());
+                    + article.hasFemaleFashionEvidence() + "\t" + encode(article.getEvidenceText()));
         }
         for (ClothingItem item : response.getResults()) {
             lines.add("I\t" + encode(item.getName()) + "\t" + encode(item.getUrl()) + "\t"
@@ -268,7 +282,10 @@ public class SearchCacheStore {
                 + encode(product.getSubCategory()) + "\t" + encodeList(product.getStyles()) + "\t"
                 + encodeList(product.getColor()) + "\t" + encodeList(product.getMaterial()) + "\t"
                 + encodeList(product.getSize()) + "\t" + encode(product.getDescription()) + "\t"
-                + product.isEvidenceVerified());
+                + product.isEvidenceVerified() + "\t" + product.getRetrievalOrder());
+        for (Product.ColorVariant variant : product.getColorVariants()) {
+            lines.add("V\t" + encode(variant.getColor()) + "\t" + encode(variant.getUrl()));
+        }
     }
 
     private boolean parseBoolean(String value) {

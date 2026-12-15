@@ -7,3 +7,5 @@ bin/
 
 tavily.properties
 cache/
+build-test-cache/
+sources.txt

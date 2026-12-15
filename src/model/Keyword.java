@@ -1,5 +1,13 @@
 package model;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -20,6 +28,20 @@ public class Keyword {
     private static final Map<String, String> TERM_TYPE = new HashMap<>();
     private static final Map<String, String> REGISTERED_TERMS = new HashMap<>();
     private static final Map<String, String> SYNONYMS = new HashMap<>();
+
+    /** 各類型的預設權重（CSV 沒有寫權重，依類型決定）。 */
+    private static final Map<String, Double> TYPE_DEFAULT_WEIGHT = new HashMap<>();
+    static {
+        TYPE_DEFAULT_WEIGHT.put("核心屬性", 10.0);
+        TYPE_DEFAULT_WEIGHT.put("通路", 8.0);
+        TYPE_DEFAULT_WEIGHT.put("品牌", 6.0);
+        TYPE_DEFAULT_WEIGHT.put("性別", 5.0);
+        TYPE_DEFAULT_WEIGHT.put("種類", 4.0);
+        TYPE_DEFAULT_WEIGHT.put("風格", 3.0);
+        TYPE_DEFAULT_WEIGHT.put("顏色", 2.0);
+        TYPE_DEFAULT_WEIGHT.put("材質", 2.0);
+        TYPE_DEFAULT_WEIGHT.put("尺寸", 1.0);
+    }
 
     static {
         // 服飾核心屬性 (W = 10)
@@ -79,6 +101,15 @@ public class Keyword {
         register("針織衫", 4.0, "種類");
         register("連帽衫", 4.0, "種類");
         register("大衣", 4.0, "種類");
+        // Additional item names from the Ver.3 acceptance cases.
+        register("裙子", 4.0, "種類");
+        register("半身裙", 4.0, "種類");
+        register("背心", 4.0, "種類");
+        register("針織背心", 4.0, "種類");
+        register("wide pants", 4.0, "種類");
+        register("wide-leg pants", 4.0, "種類");
+        register("shirt", 4.0, "種類");
+        register("skirt", 4.0, "種類");
         register("夾克", 4.0, "種類");
         registerCanonical("dress", "洋裝", 4.0, "種類");
         registerCanonical("dresses", "洋裝", 4.0, "種類");
@@ -112,6 +143,7 @@ public class Keyword {
         registerCanonical("Gothic", "歌德風", 3.0, "風格");
         registerCanonical("Goth", "歌德風", 3.0, "風格");
         register("歌德風", 3.0, "風格");
+        register("american", 3.0, "風格");
 
         // 顏色與材質 (W = 2)
         register("黑色", 2.0, "顏色");
@@ -138,6 +170,10 @@ public class Keyword {
         register("咖啡色", 2.0, "顏色");
         register("棕色", 2.0, "顏色");
         register("杏色", 2.0, "顏色");
+        register("薄荷綠", 2.0, "顏色");
+        register("綠色", 2.0, "顏色");
+        register("mint green", 2.0, "顏色");
+        register("dark blue", 2.0, "顏色");
         register("black", 2.0, "顏色");
         register("white", 2.0, "顏色");
         register("off-white", 2.0, "顏色");
@@ -180,6 +216,94 @@ public class Keyword {
         register("Oversized", 1.0, "尺寸");
         register("Free", 1.0, "尺寸");
         register("均碼", 1.0, "尺寸");
+
+        // 上面是內建預設字典；再讀 synonyms.csv 補上更多同義詞（找不到檔案就只用預設）
+        loadSynonymsCsv();
+    }
+
+    /**
+     * 「性別」類型中屬於「人」的稱呼（女孩、girl…）不當作服飾性別訊號：
+     * 單看標題裡的人物稱呼，無法判定商品本身的性別，需要有服飾上下文才算（由 HTMLHandler 判斷）。
+     */
+    private static final java.util.Set<String> PERSON_WORDS_NOT_GENDER_SIGNAL = new HashSet<>(java.util.Arrays.asList(
+            "女孩", "男孩", "小女孩", "小男孩", "女生", "男生", "女子", "男子",
+            "girl", "boy", "lady", "ladies", "gentleman", "gentlemen", "woman", "man", "female", "male"));
+
+    /** 依序嘗試：classpath、src/crawler/synonyms.csv、./synonyms.csv。 */
+    private static void loadSynonymsCsv() {
+        try {
+            try (InputStream in = Keyword.class.getClassLoader().getResourceAsStream("crawler/synonyms.csv")) {
+                if (in != null) {
+                    readCsv(new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)));
+                    return;
+                }
+            }
+            for (String candidate : new String[]{"src/crawler/synonyms.csv", "synonyms.csv"}) {
+                Path path = Paths.get(candidate);
+                if (Files.isReadable(path)) {
+                    try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                        readCsv(reader);
+                    }
+                    return;
+                }
+            }
+            System.err.println("[Keyword] 找不到 synonyms.csv，只使用內建字典");
+        } catch (IOException | RuntimeException e) {
+            System.err.println("[Keyword] 讀取 synonyms.csv 失敗，只使用內建字典：" + e);
+        }
+    }
+
+    /**
+     * 格式：類型,標準詞,同義詞1,同義詞2,...（# 開頭為註解；「階層」列由樹狀分類使用，這裡略過）。
+     * 一列中若有詞已在字典裡，就沿用那個詞當標準詞，避免和內建字典衝突。
+     * 已存在的詞不會被覆蓋。
+     */
+    private static void readCsv(BufferedReader reader) throws IOException {
+        String line;
+        boolean first = true;
+        while ((line = reader.readLine()) != null) {
+            if (first) {
+                first = false;
+                if (!line.isEmpty() && line.charAt(0) == '\uFEFF') line = line.substring(1);
+            }
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] cells = line.split(",");
+            if (cells.length < 2) continue;
+            String type = cells[0].trim();
+            Double weight = TYPE_DEFAULT_WEIGHT.get(type);
+            if (weight == null) continue;   // 階層或未知類型
+
+            java.util.List<String> words = new java.util.ArrayList<>();
+            for (int i = 1; i < cells.length; i++) {
+                String w = cells[i].trim();
+                if (!w.isEmpty()) words.add(w);
+            }
+            if (words.isEmpty()) continue;
+
+            String canonical = words.get(0);
+            for (String w : words) {
+                if (REGISTERED_TERMS.containsKey(w.toLowerCase(Locale.ROOT))
+                        || SYNONYMS.containsKey(w.toLowerCase(Locale.ROOT))) {
+                    canonical = REGISTERED_TERMS.getOrDefault(normalize(w), w);
+                    break;
+                }
+            }
+            if (!TERM_TYPE.containsKey(normalize(canonical))) {
+                register(canonical, weight, type);
+            }
+            for (String w : words) {
+                String key = w.trim().toLowerCase(Locale.ROOT);
+                if ("性別".equals(type) && PERSON_WORDS_NOT_GENDER_SIGNAL.contains(key)) {
+                    continue;
+                }
+                if (key.equals(normalize(canonical)) || REGISTERED_TERMS.containsKey(key)
+                        || SYNONYMS.containsKey(key)) {
+                    continue;
+                }
+                registerCanonical(w, canonical, weight, type);
+            }
+        }
     }
 
     private static void register(String word, double weight, String type) {
@@ -348,4 +472,4 @@ public class Keyword {
     public void setCount(double count) {
         this.count = Math.max(0.0, Math.min(count, 10.0));
     }
-}
+}

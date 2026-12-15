@@ -2,6 +2,8 @@ package controller;
 
 import crawler.HTMLHandler;
 import crawler.ProductUrlPolicy;
+import crawler.ScrapeRouter;
+import crawler.SoNiceCatalog;
 import crawler.TavilySearcher;
 import model.Keyword;
 import model.Product;
@@ -55,9 +57,34 @@ public class ClothingManager {
         }
     }
 
+    private static class CandidateSearchBatch {
+        private final List<TavilySearcher.SearchResult> results;
+        private final boolean successfulRequest;
+        private final String errorMessage;
+        private CandidateSearchBatch(
+                List<TavilySearcher.SearchResult> results,
+                boolean successfulRequest,
+                String errorMessage) {
+            this.results = results;
+            this.successfulRequest = successfulRequest;
+            this.errorMessage = errorMessage != null ? errorMessage : "";
+        }
+    }
+
+    private static final int MAX_CANDIDATE_URLS_PER_CATEGORY = 30;
+    private int lastCandidateUrlCount = 0;
+    private SearchContext activeSearchContext;
+
+    public int getLastCandidateUrlCount() {
+        return activeSearchContext == null ? lastCandidateUrlCount
+                : activeSearchContext.getCandidateUrlCount();
+    }
+
     private List<ClothingTree> pool;
     private HTMLHandler htmlHandler;
     private TavilySearcher tavilySearcher;
+    private ScrapeRouter scrapeRouter;
+
     private final Map<String, SearchResponse> searchCache = new LinkedHashMap<>();
     private final Map<String, Long> searchCacheTime = new LinkedHashMap<>();
     private final Map<String, CandidateSnapshot> candidateCache = new LinkedHashMap<>();
@@ -79,6 +106,8 @@ public class ClothingManager {
         this.pool = new ArrayList<>();
         this.htmlHandler = htmlHandler != null ? htmlHandler : new HTMLHandler();
         this.tavilySearcher = tavilySearcher != null ? tavilySearcher : new TavilySearcher();
+        this.scrapeRouter = new ScrapeRouter(this.htmlHandler, this.tavilySearcher);
+        this.htmlHandler.setScrapeRouter(this.scrapeRouter);
         this.searchCacheStore = searchCacheStore != null
                 ? searchCacheStore
                 : new SearchCacheStore(Paths.get("cache", "search_cache.txt"));
@@ -192,6 +221,7 @@ public class ClothingManager {
 
 
 public ClothingTree buildTree(String treeName, String... seedUrls) {
+    activeSearchContext = new SearchContext("", "buildTree");
     ClothingTree tree = createTree(treeName);
     lastSearchTree = tree;
 
@@ -275,6 +305,25 @@ public ClothingTree buildTree(String treeName, String... seedUrls) {
 
 
 public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
+        return searchFromWeb(rawInput, topK, "", "default");
+    }
+
+    /**
+     * Runs one category-specific search while preserving the original query for parsing and ranking.
+     * Only the original Tavily query receives categorySuffix; expanded candidate queries remain unchanged.
+     * Calls are synchronized because this manager intentionally shares its search cache and last-tree state.
+     */
+    public synchronized SearchResponse searchFromWeb(
+            String rawInput, int topK, String categorySuffix, String categoryKey) {
+        return searchFromWeb(rawInput, topK, categorySuffix, categoryKey,
+                new SearchContext(rawInput, categoryKey));
+    }
+
+    public synchronized SearchResponse searchFromWeb(
+            String rawInput, int topK, String categorySuffix, String categoryKey,
+            SearchContext context) {
+        activeSearchContext = context == null ? new SearchContext(rawInput, categoryKey) : context;
+        activeSearchContext.markStarted();
 
     // 先檢查輸入，避免 null 發生錯誤
     if (rawInput == null || rawInput.isBlank() || topK <= 0) {
@@ -289,7 +338,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
     }
     System.out.println("[Search] 原始查詢=\"" + rawInput + "\"；Keywords=" + keywordLog);
 
-    String cacheKey = rawInput.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+    String normalizedRawQuery = rawInput.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
+    String normalizedSuffix = categorySuffix == null ? "" : categorySuffix.trim().replaceAll("\\s+", " ");
+    String normalizedCategory = categoryKey == null ? "default" : categoryKey.trim().toLowerCase(Locale.ROOT);
+    String cacheKey = "v4|" + normalizedCategory + "|" + normalizedSuffix + "|" + normalizedRawQuery;
 
     SearchResponse cachedResponse = searchCache.get(cacheKey);
     Long cachedAt = searchCacheTime.get(cacheKey);
@@ -305,19 +357,21 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                     : cachedCopy.getResults();
             return new SearchResponse(
                     limited, cachedCopy.getRelatedKeywords(),
-                    cachedCopy.getArticles(), true);
+                    cachedCopy.getArticles(), true, true, "");
         }
     }
 
-    String candidateKey = baseCandidateKey(keywords);
+    String candidateKey = "v4|" + normalizedCategory + "|" + normalizedSuffix + "|" + baseCandidateKey(keywords);
     CandidateSnapshot candidateSnapshot = candidateCache.get(candidateKey);
     if (candidateSnapshot != null
             && System.currentTimeMillis() - candidateSnapshot.createdAt <= SEARCH_CACHE_TTL_MS) {
         List<ClothingItem> ranked = rankTrees(
-                keywords, topK, Collections.singletonList(candidateSnapshot.tree));
+                keywords, MAX_CANDIDATE_URLS_PER_CATEGORY, Collections.singletonList(candidateSnapshot.tree));
+        ranked = mergeExactSameProducts(ranked, MAX_CANDIDATE_URLS_PER_CATEGORY);
+        if (ranked.size() > topK) ranked = new ArrayList<>(ranked.subList(0, topK));
         List<Article> candidateArticles = filterCandidateArticles(candidateSnapshot.articles, keywords);
         SearchResponse localResponse = new SearchResponse(
-                    ranked, relatedKeywords(rawInput, ranked), candidateArticles, true);
+                    ranked, relatedKeywords(rawInput, ranked, candidateArticles), candidateArticles, true);
         if (!ranked.isEmpty() || !candidateArticles.isEmpty()) {
             searchCache.put(cacheKey, copyResponse(localResponse, false));
             searchCacheTime.put(cacheKey, System.currentTimeMillis());
@@ -327,9 +381,20 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         candidateCache.remove(candidateKey);
     }
 
-    List<TavilySearcher.SearchResult> webResults = searchCandidateQueries(
-            candidateSearchQueries(rawInput, keywords));
-    ClothingTree webTree = createTree("搜尋結果：" + rawInput.trim());
+    List<String> categoryQueries = categoryCandidateQueries(rawInput, keywords, normalizedSuffix);
+    CandidateSearchBatch candidateBatch = searchCandidateQueries(
+            categoryQueries, MAX_CANDIDATE_URLS_PER_CATEGORY);
+    if (!candidateBatch.successfulRequest) {
+        return new SearchResponse(
+                Collections.emptyList(), Collections.emptyList(), Collections.emptyList(),
+                false, false, candidateBatch.errorMessage.isBlank()
+                        ? "搜尋服務暫時無法使用，請稍後再試。" : candidateBatch.errorMessage);
+    }
+    List<TavilySearcher.SearchResult> webResults = candidateBatch.results;
+    lastCandidateUrlCount = webResults.size();
+    activeSearchContext.setCandidateUrlCount(webResults.size());
+    ClothingTree webTree = createTree("搜尋結果：" + rawInput.trim() + " [" + normalizedCategory + "]");
+    activeSearchContext.setSearchTree(webTree);
     lastSearchTree = webTree;
     List<Article> articles = new ArrayList<>();
 
@@ -350,6 +415,22 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             invalidUrlCount++;
             continue;
         }
+        // So Nice category pages are JavaScript-rendered; expand them through the 91app GraphQL catalog.
+        if (SoNiceCatalog.isSoNiceUrl(webResult.getUrl())
+                && SoNiceCatalog.categoryIdOf(webResult.getUrl()) > 0) {
+            List<HTMLHandler.LinkExtractor.LinkInfo> graphQlItems =
+                    scrapeRouter.expandHub(webResult.getUrl(), MAX_CANDIDATE_URLS_PER_CATEGORY);
+            if (graphQlItems != null && !graphQlItems.isEmpty()) {
+                for (HTMLHandler.LinkExtractor.LinkInfo link : graphQlItems) {
+                    if (link == null || !isHttpUrl(link.url)) continue;
+                    ClothingItem product = addProduct(webTree, link.url, keywords);
+                    if (product != null) productParsedCount++;
+                }
+                continue;
+            }
+            // If GraphQL is unavailable, fall through to the generic HTML/listing parser.
+        }
+
         boolean resolvedVariationUrl =
                 ProductUrlPolicy.isDemandwareVariationEndpoint(webResult.getUrl());
         if (resolvedVariationUrl) {
@@ -451,7 +532,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
     }
 
-    List<ClothingItem> ranked = rankTrees(keywords, topK, Collections.singletonList(webTree));
+    // Fetch enough ranked candidates to merge exact same products before applying the visible Top-K cap.
+    List<ClothingItem> ranked = rankTrees(
+            keywords, MAX_CANDIDATE_URLS_PER_CATEGORY, Collections.singletonList(webTree));
+    ranked = mergeExactSameProducts(ranked, MAX_CANDIDATE_URLS_PER_CATEGORY);
 
     if (ranked.isEmpty()) {
         SearchResponse cached = searchCache.get(cacheKey);
@@ -465,17 +549,22 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                         : cachedCopy.getResults();
                 return new SearchResponse(
                         limited, cachedCopy.getRelatedKeywords(),
-                        cachedCopy.getArticles(), true);
+                        cachedCopy.getArticles(), true, true, "");
             }
         }
 
-        ranked = search(keywords, topK);
+        ranked = search(keywords, MAX_CANDIDATE_URLS_PER_CATEGORY);
+        ranked = mergeExactSameProducts(ranked, MAX_CANDIDATE_URLS_PER_CATEGORY);
+    }
+    if (ranked.size() > topK) {
+        ranked = new ArrayList<>(ranked.subList(0, topK));
     }
 
     candidateArticles.addAll(articles);
-    List<String> relatedKeywords = relatedKeywords(rawInput, ranked);
+    List<Article> filteredArticles = filterCandidateArticles(candidateArticles, keywords);
+    List<String> relatedKeywords = relatedKeywords(rawInput, ranked, filteredArticles);
     SearchResponse response = new SearchResponse(
-            ranked, relatedKeywords, filterCandidateArticles(candidateArticles, keywords), false);
+            ranked, relatedKeywords, filteredArticles, false);
     for (Article article : response.getArticles()) {
         System.out.println("[Rank] 文章=\"" + article.getTitle()
                 + "\" URL=\"" + article.getUrl()
@@ -552,6 +641,14 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             return null;
         }
         Product product = htmlHandler.parseToProduct(url, null, null);
+        if (product == null && isProductDetailUrl(url)) {
+            // Dedicated parser first, then generic HTML/structured-data parsing is already
+            // attempted inside HTMLHandler; only product-like URLs get a dynamic text fallback.
+            String fallbackText = scrapeRouter.fetchContent(url, activeSearchContext == null ? "" : activeSearchContext.getQuery());
+            String fallbackTitle = titleFromContent(fallbackText);
+            product = htmlHandler.parseToProductWithFallback(
+                    url, null, null, fallbackTitle, fallbackText);
+        }
         if (product == null || product.getTitle() == null || product.getTitle().isBlank()) {
             return null;
         }
@@ -593,6 +690,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         ClothingItem parent = parentPage != null ? parentPage : categoryContainer;
         product.setGender(gender);
         product.setCategory(category);
+        product.setRetrievalOrder(activeSearchContext == null ? 0 : activeSearchContext.nextRetrievalSequence());
         try {
             product.setSource(URI.create(verifiedUrl).getHost());
         } catch (IllegalArgumentException ignored) {
@@ -670,10 +768,16 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             case "T恤":
             case "針織衫":
             case "連帽衫":
+            case "背心":
+            case "針織背心":
                 return "上衣";
             case "下身":
             case "長裙":
             case "短裙":
+            case "裙子":
+            case "半身裙":
+            case "wide pants":
+            case "wide-leg pants":
             case "裙裝":
             case "牛仔褲":
             case "休閒褲":
@@ -829,39 +933,162 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         return String.join(" ", nonBlankTerms);
     }
 
-    private List<TavilySearcher.SearchResult> searchCandidateQueries(List<String> queries) {
-        Map<String, TavilySearcher.SearchResult> unique = new LinkedHashMap<>();
-        for (String query : queries) {
-            List<TavilySearcher.SearchResult> results = tavilySearcher.searchDetailed(query);
-            if (results == null) continue;
-            for (TavilySearcher.SearchResult result : results) {
-                if (result == null || result.getUrl() == null || result.getUrl().isBlank()) {
-                    continue;
-                }
-                unique.putIfAbsent(candidateUrlKey(result.getUrl()), result);
+    List<String> categoryCandidateQueries(
+            String rawInput, List<Keyword> keywords, String categorySuffix) {
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        String original = rawInput == null ? "" : rawInput.trim().replaceAll("\\s+", " ");
+        if (!original.isBlank() && categorySuffix != null && !categorySuffix.isBlank()) {
+            ordered.add(original + " " + categorySuffix);
+        }
+        // Keep Ver.3's intent-aware candidate generation. The suffix is deliberately NOT
+        // appended to these expanded queries, so a category term cannot over-constrain every query.
+        for (String candidate : candidateSearchQueries(rawInput, keywords)) {
+            if (candidate != null && !candidate.isBlank()) {
+                ordered.add(candidate.trim().replaceAll("\\s+", " "));
             }
         }
-        return new ArrayList<>(unique.values());
+        return new ArrayList<>(ordered);
+    }
+
+    CandidateSearchBatch searchCandidateQueries(List<String> queries, int maxDistinctUrls) {
+        Map<String, TavilySearcher.SearchResult> unique = new LinkedHashMap<>();
+        boolean anySuccessfulRequest = false;
+        String lastError = "";
+        if (queries == null || queries.isEmpty()) {
+            return new CandidateSearchBatch(Collections.emptyList(), false, "沒有可用的搜尋查詢。 ");
+        }
+        for (String query : queries) {
+            if (unique.size() >= maxDistinctUrls) break;
+            List<TavilySearcher.SearchResult> results = tavilySearcher.searchDetailed(query);
+            if (tavilySearcher.wasLastSearchSuccessful()
+                    || (results != null && !results.isEmpty())
+                    || tavilySearcher.getLastSearchError().isBlank()) {
+                // A non-empty list or an empty diagnostic error proves a completed search;
+                // this also keeps older injected/test searchers backward compatible.
+                anySuccessfulRequest = true;
+            } else {
+                lastError = tavilySearcher.getLastSearchError();
+            }
+            if (results == null) continue;
+            for (TavilySearcher.SearchResult result : results) {
+                if (result == null || result.getUrl() == null || result.getUrl().isBlank()) continue;
+                String key = candidateUrlKey(result.getUrl());
+                if (key.isBlank()) continue;
+                unique.putIfAbsent(key, result);
+                if (unique.size() >= maxDistinctUrls) break;
+            }
+        }
+        return new CandidateSearchBatch(
+                new ArrayList<>(unique.values()), anySuccessfulRequest, lastError);
     }
 
     private String candidateUrlKey(String url) {
         try {
-            URI uri = URI.create(url).normalize();
-            if (uri.getScheme() == null || uri.getHost() == null) {
-                return url.trim();
-            }
+            URI uri = URI.create(url.trim()).normalize();
+            if (uri.getScheme() == null || uri.getHost() == null) return url.trim();
             String path = uri.getRawPath() == null ? "" : uri.getRawPath();
-            if (path.length() > 1 && path.endsWith("/")) {
-                path = path.substring(0, path.length() - 1);
+            if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            List<String> kept = new ArrayList<>();
+            if (uri.getRawQuery() != null) {
+                for (String pair : uri.getRawQuery().split("&")) {
+                    String key = pair.contains("=") ? pair.substring(0, pair.indexOf('=')) : pair;
+                    String lowerKey = key.toLowerCase(Locale.ROOT);
+                    if (lowerKey.startsWith("utm_") || lowerKey.equals("fbclid")
+                            || lowerKey.equals("gclid") || lowerKey.equals("dclid")
+                            || lowerKey.equals("mc_cid") || lowerKey.equals("mc_eid")
+                            || lowerKey.equals("ref") || lowerKey.equals("referrer")) continue;
+                    kept.add(pair);
+                }
             }
+            Collections.sort(kept);
             return uri.getScheme().toLowerCase(Locale.ROOT) + "://"
                     + uri.getHost().toLowerCase(Locale.ROOT)
                     + (uri.getPort() < 0 ? "" : ":" + uri.getPort())
-                    + path
-                    + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+                    + path + (kept.isEmpty() ? "" : "?" + String.join("&", kept));
         } catch (IllegalArgumentException e) {
             return url.trim();
         }
+    }
+
+
+    /**
+     * Merge only products whose brand and original parsed title are exactly equal.
+     * Color words are never stripped from titles. If either identity field is missing,
+     * the products remain separate. The first retrieved product keeps its URL and price.
+     */
+    List<ClothingItem> mergeExactSameProducts(List<ClothingItem> ranked, int limit) {
+        if (ranked == null || ranked.isEmpty()) return new ArrayList<>();
+        Map<String, List<ClothingItem>> groups = new LinkedHashMap<>();
+        List<ClothingItem> unmergeable = new ArrayList<>();
+        for (ClothingItem item : ranked) {
+            Product product = item == null ? null : item.getProduct();
+            String brand = product == null ? "" : product.getBrand();
+            String originalTitle = product == null ? "" : product.getTitle();
+            if (brand == null || brand.isBlank() || originalTitle == null || originalTitle.isBlank()) {
+                unmergeable.add(item);
+                continue;
+            }
+            String key = brand + "\u0000" + originalTitle;
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(item);
+        }
+
+        List<ClothingItem> merged = new ArrayList<>();
+        for (List<ClothingItem> group : groups.values()) {
+            group.sort(Comparator.comparingInt(item -> item.getProduct().getRetrievalOrder()));
+            ClothingItem primary = group.get(0);
+            Product primaryProduct = primary.getProduct();
+            double bestScore = group.stream().mapToDouble(ClothingItem::getSum).max().orElse(primary.getSum());
+            LinkedHashSet<String> seenColors = new LinkedHashSet<>();
+            String primaryColor = verifiedColor(primaryProduct);
+            if (group.size() > 1 && !primaryColor.isBlank()) {
+                seenColors.add(primaryColor);
+                primaryProduct.addColorVariant(primaryColor, primaryProduct.getUrl());
+            }
+            for (int i = 1; i < group.size(); i++) {
+                Product other = group.get(i).getProduct();
+                String color = verifiedColor(other);
+                if (color.isBlank() || hasEquivalentColor(seenColors, color)) continue;
+                seenColors.add(color);
+                primaryProduct.addColorVariant(color, other.getUrl());
+            }
+            primary.setSum(bestScore);
+            merged.add(primary);
+        }
+        merged.addAll(unmergeable);
+        merged.sort(Comparator.comparingDouble(ClothingItem::getSum).reversed());
+        if (merged.size() > limit) return new ArrayList<>(merged.subList(0, limit));
+        return merged;
+    }
+
+    private boolean hasEquivalentColor(Set<String> existingColors, String candidate) {
+        for (String existing : existingColors) {
+            if (Keyword.colorMatchScore(existing, candidate) > 0) return true;
+        }
+        return false;
+    }
+
+    private String verifiedColor(Product product) {
+        if (product == null) return "";
+        if (product.getColor() != null) {
+            for (String color : product.getColor()) {
+                if (color != null && !color.isBlank()) return color.trim();
+            }
+        }
+        String fromTitle = findSingleColorTerm(product.getTitle());
+        if (!fromTitle.isBlank()) return fromTitle;
+        return findSingleColorTerm(product.getDescription());
+    }
+
+    private String findSingleColorTerm(String text) {
+        if (text == null || text.isBlank()) return "";
+        LinkedHashSet<String> matches = new LinkedHashSet<>();
+        for (String term : Keyword.getRegisteredTerms()) {
+            Keyword keyword = new Keyword(term);
+            if (!"顏色".equals(keyword.getType()) || term.codePointCount(0, term.length()) < 2) continue;
+            if (!text.toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT))) continue;
+            if (!hasEquivalentColor(matches, term)) matches.add(term);
+        }
+        return matches.size() == 1 ? matches.iterator().next() : "";
     }
 
     private List<String> genderOptions(List<Keyword> genderKeywords) {
@@ -959,18 +1186,30 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         }
         String lower = url.toLowerCase(Locale.ROOT);
         return lower.contains("productcode=") || lower.contains("pid=")
+                || (SoNiceCatalog.isSoNiceUrl(url) && lower.contains("/salepage/index/"))
                 || lower.contains("/product/")
                 || lower.contains("/products/") || lower.contains("/item/")
+                || lower.contains("/p/") || lower.contains("goodsno=")
                 || lower.contains("/pdp/") || lower.contains("/goodsdetail/");
     }
 
-    private List<String> relatedKeywords(String rawInput, List<ClothingItem> ranked) {
+    private List<String> relatedKeywords(
+            String rawInput, List<ClothingItem> ranked, List<Article> articles) {
         List<String> documents = new ArrayList<>();
-        for (int i = 0; i < Math.min(5, ranked.size()); i++) {
-            ClothingItem item = ranked.get(i);
-            documents.add(item.getName() + " "
-                    + (item.getProduct() != null ? item.getProduct().getSearchText() : "")
-                    + " " + item.getContent());
+        if (ranked != null) {
+            for (int i = 0; i < Math.min(5, ranked.size()); i++) {
+                ClothingItem item = ranked.get(i);
+                documents.add(item.getName() + " "
+                        + (item.getProduct() != null ? item.getProduct().getSearchText() : "")
+                        + " " + item.getContent());
+            }
+        }
+        // Outfit searches can contain useful article evidence even when no product page was found.
+        if (articles != null) {
+            for (int i = 0; i < Math.min(5, articles.size()); i++) {
+                Article article = articles.get(i);
+                documents.add(article.getTitle() + " " + article.getSummary());
+            }
         }
         return htmlHandler.relativeKeywords(rawInput, documents);
     }
@@ -1003,8 +1242,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             Set<ClothingItem> candidateSet = new LinkedHashSet<>();
 
             if (!genderKeywords.isEmpty()) {
+                // 有指定性別時先保留該性別範圍，再由後續必要條件檢查種類與屬性。
                 candidateSet.addAll(tree.findProductsUnder(tree.getRoot()));
             } else if (!categoryKeywords.isEmpty()) {
+                // 不指定性別時，跨性別找同名品類；未知分類也會納入候選，再由證據篩選。
                 for (Keyword catKw : categoryKeywords) {
                     for (ClothingItem node : tree.findNodesByName(catKw.getName())) {
                         candidateSet.addAll(tree.findProductsUnder(node));
@@ -1047,9 +1288,12 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                     + "；排除條件=" + exclusions
                     + "；資料不足=" + indeterminate
                     + "；篩選後=" + filteredCandidates.size());
+            List<ClothingItem> evidenceCandidates = new ArrayList<>();
             for (ClothingItem item : candidates) {
                 applyKeywordEvidence(item, keywords);
+                if (hasActualKeywordEvidence(item.getKeywords())) evidenceCandidates.add(item);
             }
+            candidates = evidenceCandidates;
             // 後序走訪計算整棵樹各階層分數
             tree.getRoot().calculateSum();
 
@@ -1110,6 +1354,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         copy.setRelatedType(source.getRelatedType());
         copy.setRelevanceScore(source.getRelevanceScore());
         copy.setFemaleFashionEvidence(source.hasFemaleFashionEvidence());
+        copy.setMatchedKeywords(source.getMatchedKeywords());
+        copy.setEvidenceText(source.getEvidenceText());
         return copy;
     }
 
@@ -1127,6 +1373,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             }
             if (firstFailedMandatoryFilter(item, keywords) != null) continue;
             applyKeywordEvidence(item, keywords);
+            if (!hasActualKeywordEvidence(item.getKeywords())) continue;
             item.setSum(item.calculateSum());
             results.add(item);
         }
@@ -1135,6 +1382,14 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         return new SearchResponse(
                 results, response.getRelatedKeywords(),
                 articles, response.isFromCache());
+    }
+
+    private boolean hasActualKeywordEvidence(List<Keyword> matchedKeywords) {
+        if (matchedKeywords == null) return false;
+        for (Keyword keyword : matchedKeywords) {
+            if (keyword != null && keyword.getCount() > 0) return true;
+        }
+        return false;
     }
 
     private void applyKeywordEvidence(ClothingItem item, List<Keyword> keywords) {
@@ -1251,7 +1506,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 evidence = containsSearchTerm(title, keyword.getName()) ? 2.0 : 0.75;
             } else if (containsSearchTerm(title, keyword.getName())) {
                 evidence = 2.0;
-            } else if (containsSearchTerm(summary, keyword.getName())) {
+            } else if (containsSearchTerm(article.getEvidenceText().isBlank() ? summary : article.getEvidenceText(), keyword.getName())) {
                 evidence = 0.5;
             } else {
                 evidence = 0.0;
@@ -1318,6 +1573,10 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         copy.setSize(new ArrayList<>(source.getSize()));
         copy.setDescription(source.getDescription());
         copy.setEvidenceVerified(source.isEvidenceVerified());
+        copy.setRetrievalOrder(source.getRetrievalOrder());
+        for (Product.ColorVariant variant : source.getColorVariants()) {
+            copy.addColorVariant(variant.getColor(), variant.getUrl());
+        }
         return copy;
     }
 
@@ -1580,17 +1839,58 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             if (article == null) continue;
             Article candidate = copyArticle(article);
             if (!isFashionArticle(candidate)) continue;
-            String text = candidate.getTitle() + " " + candidate.getSummary();
+            String evidenceText = candidate.getEvidenceText().isBlank()
+                    ? candidate.getSummary() : candidate.getEvidenceText();
+            String text = candidate.getTitle() + " " + evidenceText;
             if (matchesArticleGender(candidate, keywords)
                     && matchesArticleStyles(text, keywords)
                     && articleKindMatches(text, keywords)
                     && matchesColorFilters(candidate, keywords)) {
-                candidate.setRelevanceScore(articleRelevanceScore(candidate, keywords));
+                List<Keyword> evidenceKeywords = articleKeywordEvidence(candidate, keywords);
+                double totalWeight = keywords.stream().filter(k -> k != null)
+                        .mapToDouble(Keyword::getWeight).sum();
+                double matchedWeight = evidenceKeywords.stream()
+                        .mapToDouble(k -> k.getWeight() * Math.min(1.0, k.getCount())).sum();
+                // C rule: an item must match at least one actual user-supplied condition.
+                if (evidenceKeywords.isEmpty()) continue;
+                candidate.setMatchedKeywords(evidenceKeywords);
+                candidate.setRankingScore(totalWeight <= 0 ? 0 : 100.0 * matchedWeight / totalWeight);
                 matches.add(candidate);
             }
         }
         matches.sort(Comparator.comparingDouble(Article::getRelevanceScore).reversed());
         return matches;
+    }
+
+    private List<Keyword> articleKeywordEvidence(Article article, List<Keyword> keywords) {
+        List<Keyword> evidence = new ArrayList<>();
+        String title = article.getTitle() == null ? "" : article.getTitle();
+        String summary = article.getSummary() == null ? "" : article.getSummary();
+        String evidenceBody = article.getEvidenceText().isBlank() ? summary : article.getEvidenceText();
+        String text = title + " " + evidenceBody;
+        for (Keyword requested : keywords) {
+            if (requested == null) continue;
+            double count = 0;
+            if ("風格".equals(requested.getType())) {
+                count = styleEvidenceCount(title, evidenceBody, requested);
+            } else if ("性別".equals(requested.getType())) {
+                count = genderKeywordEvidence(genderEvidenceFromText(text), requested, keywords);
+            } else if ("種類".equals(requested.getType())) {
+                count = kindTextMatches(text, requested.getName()) ? 1 : 0;
+            } else if ("顏色".equals(requested.getType())) {
+                count = htmlHandler.isColorRelevantContent(article.getUrl(), title,
+                        evidenceBody, requested.getName()) ? 1 : 0;
+            } else {
+                count = containsSearchTerm(title, requested.getName()) ? 1
+                        : (containsSearchTerm(evidenceBody, requested.getName()) ? 0.5 : 0);
+            }
+            if (count > 0) {
+                Keyword matched = new Keyword(requested.getName(), requested.getWeight());
+                matched.setCount(count);
+                evidence.add(matched);
+            }
+        }
+        return evidence;
     }
 
     private boolean matchesArticleGender(Article article, List<Keyword> keywords) {
@@ -1635,7 +1935,8 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
             if (keyword != null && "顏色".equals(keyword.getType())
                     && !htmlHandler.isColorRelevantContent(
                             article.getUrl(), article.getTitle(),
-                            article.getSummary(), keyword.getName())) {
+                            article.getEvidenceText().isBlank() ? article.getSummary() : article.getEvidenceText(),
+                            keyword.getName())) {
                 return false;
             }
         }

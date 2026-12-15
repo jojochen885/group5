@@ -69,66 +69,44 @@ public class TavilySearcherParsingTest {
         server.createContext("/search", exchange -> {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             requestBodies.add(body);
-            String response = requestBodies.size() == 1
-                    ? "{\"results\":[]}"
-                    : "{\"results\":[{\"title\":\"韓系女裝介紹\","
-                            + "\"url\":\"https://example.com/fashion/korean\","
-                            + "\"content\":\"韓系女裝穿搭介紹\"}]}";
-            byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+            byte[] bytes = "{\"results\":[]}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(bytes);
-            }
+            try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
         });
         server.start();
         try {
-            URI endpoint = URI.create("http://127.0.0.1:"
-                    + server.getAddress().getPort() + "/search");
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/search");
             TavilySearcher searcher = new TavilySearcher("test-key", endpoint);
-            List<TavilySearcher.SearchResult> fallback =
-                    searcher.searchDetailed("GU");
-            assert fallback.size() == 1
-                    : "An empty domain-restricted response should trigger an unrestricted fallback";
-            assert requestBodies.size() == 2
-                    : "Expected one restricted request followed by one fallback request";
-            assert requestBodies.get(0).contains("\"include_domains\"")
-                    : "The first request should retain domain preferences";
-            assert !requestBodies.get(1).contains("\"include_domains\"")
-                    : "The fallback request should remove only the include-domain restriction";
-            assert requestBodies.get(1).contains("\"query\":\"GU 官方商品 服飾商品\"")
-                    : "Fallback should preserve the effective brand query";
-        } finally {
-            server.stop(0);
-        }
+            List<TavilySearcher.SearchResult> results = searcher.searchDetailed("GU");
+            assert results.isEmpty() : "A valid empty search response should remain an empty result";
+            assert requestBodies.size() == 1 : "Unrestricted searches should not retry a domain-filtered request";
+            assert !requestBodies.get(0).contains("\"include_domains\"")
+                    : "No fixed include-domain whitelist should be sent";
+            assert requestBodies.get(0).contains("\"query\":\"GU 官方商品 服飾商品\"")
+                    : "Brand expansion should preserve the original brand query";
+        } finally { server.stop(0); }
     }
 
     private static void verifyNetDomainPreference() throws IOException {
         List<String> requestBodies = new ArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/search", exchange -> {
-            requestBodies.add(new String(
-                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            requestBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] bytes = "{\"results\":[]}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, bytes.length);
-            try (OutputStream output = exchange.getResponseBody()) {
-                output.write(bytes);
-            }
+            try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
         });
         server.start();
         try {
-            URI endpoint = URI.create("http://127.0.0.1:"
-                    + server.getAddress().getPort() + "/search");
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/search");
             TavilySearcher searcher = new TavilySearcher("test-key", endpoint);
             searcher.searchDetailed("NET");
-            assert requestBodies.size() == 2
-                    : "NET should keep the bounded unrestricted retry";
-            assert requestBodies.get(0).contains("net-fashion.net")
-                    : "The restricted NET search should prefer its official domain";
-        } finally {
-            server.stop(0);
-        }
+            assert requestBodies.size() == 1 : "NET should use the same unrestricted candidate search";
+            assert !requestBodies.get(0).contains("include_domains")
+                    : "NET must not be restricted to one fixed fashion domain";
+        } finally { server.stop(0); }
     }
 
     private static void verifyStyleSearchIsUnrestricted() throws IOException {
