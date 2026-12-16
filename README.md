@@ -10,7 +10,7 @@ WEAR FINDER 是一款專為服飾選購與穿搭探索設計的智慧搜尋排�
 
 > **目前進度：**程式支援 Tavily 網頁搜尋、候選查詢生成、商品子頁面擷取、站點專用解析、商品證據驗證、穿搭文章解析、同款商品合併、樹狀加權排名、Top-K 結果整理、LCS 相關關鍵字建議與分類搜尋快取。Mock 商品資料仍保留作為離線驗證及備援。
 
-## 1. 系統架構
+## 0. 系統架構
 
 系統採用分層架構，由使用者介面收集搜尋條件，經控制層協調穿搭與購物搜尋，再由爬蟲模組擷取及解析網頁資料，最後交由樹狀資料結構完成商品比對與排序。
 
@@ -22,6 +22,37 @@ WEAR FINDER 是一款專為服飾選購與穿搭探索設計的智慧搜尋排�
 | 樹狀資料結構 | `tree/` | `ClothingTree` 管理分類與商品節點、查找及 Top-K 排名；`ClothingItem` 儲存節點關係並計算商品關鍵字分數。 |
 | 領域模型 | `model/` | `Product` 儲存商品屬性與同款顏色連結；`Article` 儲存穿搭文章資訊；`Keyword` 管理關鍵字類型與權重。 |
 | 網頁處理 | `crawler/` | `TavilySearcher` 取得搜尋結果與候選網址；`ScrapeRouter` 分流站點專用解析；`SoNiceCatalog` 處理 So Nice 商品目錄；`HTMLHandler` 擷取、解析網頁及商品子頁。 |
+
+---
+
+## 1. 系統畫面截圖展示
+
+### 1.1 主畫面與搜尋介面
+
+<!-- 請將主畫面截圖放置於 docs/images/main-screen.png -->
+![WEAR FINDER 主畫面](src/docs/images/main-screen.png)
+
+### 1.2 全部搜尋結果
+
+<!-- 請將全部 Tab 截圖放置於 docs/images/all-results.png -->
+![全部搜尋結果](src/docs/images/all-results.png)
+
+### 1.3 穿搭搜尋結果
+
+<!-- 請將穿搭 Tab 截圖放置於 docs/images/outfit-results.png -->
+![穿搭搜尋結果](src/docs/images/outfit-results.png)
+
+### 1.4 購物搜尋結果
+
+<!-- 請將購物 Tab 截圖放置於 docs/images/shopping-results.png -->
+![購物搜尋結果](src/docs/images/shopping-results.png)
+
+### 1.5 我的穿搭搭配
+
+<!-- 請將購物 Tab 截圖放置於 docs/images/my-fav.png -->
+![購物搜尋結果](src/docs/images/my-fav.png)
+
+---
 
 ### 主要搜尋流程
 
@@ -166,32 +197,59 @@ Score=count\times weight
 
 ---
 
-## 8. 系統畫面截圖展示
+## 8. Tree：分類樹與資料結構
 
-### 8.1 主畫面與搜尋介面
+### 8.1 Tree 建立方式
 
-<!-- 請將主畫面截圖放置於 docs/images/main-screen.png -->
-![WEAR FINDER 主畫面](src/docs/images/main-screen.png)
+系統使用 `ClothingTree` 管理單一分類搜尋所產生的商品資料。
 
-### 8.2 全部搜尋結果
+每次搜尋會依照搜尋類別建立新的分類樹，穿搭與購物分別管理，不共用同一棵搜尋樹。
 
-<!-- 請將全部 Tab 截圖放置於 docs/images/all-results.png -->
-![全部搜尋結果](src/docs/images/all-results.png)
+分類樹由 `ClothingManager.createTree()` 建立固定的前兩層，再依照商品性別與品類，將商品節點掛到對應分類下。
 
-### 8.3 穿搭搜尋結果
+分類結構：
 
-<!-- 請將穿搭 Tab 截圖放置於 docs/images/outfit-results.png -->
-![穿搭搜尋結果](src/docs/images/outfit-results.png)
+```text
+服飾（Root）
+├── 女裝
+│   ├── 上衣
+│   ├── 下身
+│   ├── 套裝
+│   ├── 外套
+│   ├── 配件
+│   └── 未分類
+├── 男裝
+│   └── 同上六種品類
+├── 中性款
+│   └── 同上六種品類
+└── 未知性別
+    └── 同上六種品類
+```
 
-### 8.4 購物搜尋結果
+固定分類節點共 29 個：
 
-<!-- 請將購物 Tab 截圖放置於 docs/images/shopping-results.png -->
-![購物搜尋結果](src/docs/images/shopping-results.png)
+\[
+1+4+(4\times6)=29
+\]
 
-### 8.4 我的穿搭搭配
+- 第一層：服飾根節點。
+- 第二層：女裝、男裝、中性款、未知性別。
+- 第三層：上衣、下身、套裝、外套、配件、未分類。
+- 第四層起：依需求動態建立子品類節點及商品節點。
 
-<!-- 請將購物 Tab 截圖放置於 docs/images/my-fav.png -->
-![購物搜尋結果](src/docs/images/my-fav.png)
+### 8.2 動態子節點與母子網頁關係
+
+商品不一定直接掛在大分類節點下。
+
+- 若商品具有明確小分類，例如襯衫、長裙，會依照所屬大分類建立子品類節點。
+- 若候選網址為商品列表頁，列表頁會建立為非商品節點。
+- 從列表頁擷取的商品詳細頁會成為其子節點。
+- 商品節點保存實際的 `Product` 資料。
+- 品牌、風格、顏色、材質及尺寸等屬性保存在 `Product`，不另外建立成 Tree 分支。
+
+因此，商品節點深度會依照分類及母子網頁關係而有所不同。
+
+--- 
 
 ## 9. 專案結構與分工（`src/`）
 
