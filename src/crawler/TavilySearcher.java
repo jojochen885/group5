@@ -1,5 +1,6 @@
 package crawler;
 
+import model.Keyword;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -12,15 +13,41 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+//include_domains=["https://www.uniqlo.com/tw/zh_TW/", "https://www.gu-global.com/tw/zh_TW/", "https://www.airspaceonline.com/tw/zh-hant/?srsltid=AY6E962hXWosjSKkQYyurAnPqlmqm0fvTcNlYqwIXFE2wd6_mN7mFOyI"
+// "https://dappei.com/", "https://www.stylehint.com/tw/zh-tw/","https://www.vogue.com/fashion-shows"],
+//include_domains_mode = "prefer",
+//exclude_domains=["youtube.com","youtu.be","tiktok.com","bilibili.com","twitch.tv",
+// "kknews.cc", "read01.com", "teepr.com", "bomb01.com"],
+//search_depth="advanced",
+
 public class TavilySearcher {
+
+    public enum SearchIntent {
+        GENERAL_FASHION,
+        BRAND,
+        STYLE,
+        PERSON_OR_GROUP
+    }
 
     private static final String TAVILY_ENDPOINT = "https://api.tavily.com/search";
 
-    // 排除低相關的影片與社群平台，不限制搜尋只能來自固定品牌網域。
+    // Legacy domain preferences are retained for compatibility/documentation only.
+    // The active search path deliberately does not send include_domains, avoiding a whitelist.
+    private static final List<String> INCLUDE_DOMAINS = Arrays.asList(
+            "uniqlo.com",
+            "gu-global.com",
+            "airspaceonline.com",
+            "dappei.com",
+            "stylehint.com",
+            "vogue.com",
+            "marieclaire.com",
+            "elle.com"
+    );
     private static final List<String> EXCLUDE_DOMAINS = Arrays.asList(
             "youtube.com",
             "youtu.be",
@@ -37,30 +64,145 @@ public class TavilySearcher {
             "wikipedia.com",
             "zhihu.com",
             "zeelive.com",
-            "instagram.com",
-            "facebook.com",
-            "threads.net"
+            "beams.tw",
+            "www.taiwanren.cc",
+            "taobao.com",
+            "haowallpaper.com"
     );
 
     private final String apiKey;
     private final HttpClient httpClient;
+    private final URI endpoint;
+    private volatile String lastSearchError = "";
+    private volatile boolean lastSearchSuccessful = false;
 
     public TavilySearcher() {
-        this.apiKey = loadApiKey();
+        this(loadApiKey(), URI.create(TAVILY_ENDPOINT));
+    }
+
+    TavilySearcher(String apiKey, URI endpoint) {
+        this.apiKey = apiKey != null ? apiKey.trim() : "";
+        this.endpoint = endpoint != null ? endpoint : URI.create(TAVILY_ENDPOINT);
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
     }
 
     public TavilySearcher(String apiKey) {
-        this.apiKey = (apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : loadApiKey();
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .build();
+        this((apiKey != null && !apiKey.isBlank()) ? apiKey.trim() : loadApiKey(),
+                URI.create(TAVILY_ENDPOINT));
     }
 
+    public boolean isConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    public boolean wasLastSearchSuccessful() { return lastSearchSuccessful; }
+
+    public String getLastSearchError() { return lastSearchError; }
+
     public String buildDomainQuery(String rawQuery) {
-        return QueryExpander.expand(rawQuery);
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return "";
+        }
+
+        String cleaned = rawQuery.trim().replaceAll("\\s+", " ");
+        cleaned = cleaned.replaceAll("哥特風|哥特|歌德風|歌德", "歌德風")
+                .replaceAll("(?i)Gothic|Goth", "歌德風");
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+
+        SearchIntent intent = detectSearchIntent(cleaned);
+        if (intent == SearchIntent.PERSON_OR_GROUP) {
+            if (cleaned.equalsIgnoreCase("AKB48")) {
+                return "\"AKB48\" 團體舞台服裝 成員公開穿搭服裝風格";
+            }
+            if (cleaned.equalsIgnoreCase("iLife")
+                    || cleaned.equalsIgnoreCase("iLiFE!")
+                    || cleaned.toLowerCase(Locale.ROOT).contains("ilife")) {
+                return "\"iLiFE!\" 日本女團舞台服裝 成員公開穿搭服裝風格";
+            }
+            return "\"" + cleaned + "\" 藝人穿搭 公開場合服裝風格";
+        }
+        if (intent == SearchIntent.BRAND) {
+            return cleaned + " 官方商品 服飾商品";
+        }
+
+        // 判斷是否包含中文字元，保留原始品牌、人名與商品詞。
+        boolean hasChinese = cleaned.codePoints()
+                .anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN);
+        // 自動拼接和服飾有關字詞來控制結果；已有類別詞時不重複附加。
+        if (hasChinese) {
+            if (hasPersonIntent(cleaned)) {
+                return cleaned + " 藝人穿搭 公開造型 相似服飾";
+            }
+            if (looksLikeStyleSearch(lower)) {
+                return cleaned + " 台灣 服飾穿搭";
+            }
+            boolean alreadyHasZhDomain = lower.contains("穿搭") || lower.contains("服飾");
+            return alreadyHasZhDomain ? cleaned : cleaned + " 台灣服飾穿搭";
+        } else {
+            boolean alreadyHasEnDomain = lower.contains("clothing") || lower.contains("outfit");
+            return alreadyHasEnDomain ? cleaned : cleaned + " clothing outfit";
+        }
+    }
+
+    public SearchIntent detectSearchIntent(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return SearchIntent.GENERAL_FASHION;
+        }
+        String lower = rawQuery.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("ilife") || lower.contains("akb48")
+                || lower.matches(".*(?:黃仁勳|周杰倫|藝人|演員|歌手|成員).*")
+                || hasPersonIntent(rawQuery.trim())) {
+            return SearchIntent.PERSON_OR_GROUP;
+        }
+        String queryWithoutNetHost = lower.replaceAll("(?i)[a-z0-9-]+\\.net\\b", "");
+        if (queryWithoutNetHost.matches(
+                ".*(?:net|uniqlo|unqlo|gu|zara|h&m|muji|無印良品|pazzo|meier\\.q|lativ|ob嚴選|air space).*")) {
+            return SearchIntent.BRAND;
+        }
+        if (containsRegisteredKeywordType(lower, "風格")) {
+            return SearchIntent.STYLE;
+        }
+        return SearchIntent.GENERAL_FASHION;
+    }
+
+    private boolean looksLikeStyleSearch(String lower) {
+        return containsRegisteredKeywordType(lower, "風格");
+    }
+
+    private boolean hasPersonIntent(String query) {
+        if (query == null || query.length() > 40) return false;
+        String candidate = query.replaceAll(
+                "(?i)舞台服裝|公開場合|相似服飾|穿搭|服裝風格|服裝|服飾|風格|介紹",
+                "").trim();
+        if (candidate.length() == query.length()
+                || containsRegisteredKeywordType(candidate, null)) {
+            return false;
+        }
+        int hanCount = (int) candidate.codePoints()
+                .filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)
+                .count();
+        return hanCount >= 2 && candidate.matches(".*[\u3400-\u9FFF]{2,4}.*");
+    }
+
+    private boolean containsRegisteredKeywordType(String query, String requiredType) {
+        if (query == null || query.isBlank()) return false;
+        for (String term : Keyword.getRegisteredTerms()) {
+            Keyword keyword = new Keyword(term);
+            if (keyword.getType() == null
+                    || (requiredType != null && !requiredType.equals(keyword.getType()))) {
+                continue;
+            }
+            if (term.chars().allMatch(ch -> ch < 128)) {
+                Pattern token = Pattern.compile(
+                        "(?i)(?<![A-Za-z0-9])" + Pattern.quote(term) + "(?![A-Za-z0-9])");
+                if (token.matcher(query).find()) return true;
+            } else if (query.contains(term.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -81,57 +223,46 @@ public class TavilySearcher {
 
     public List<SearchResult> searchDetailed(String rawQuery) {
         List<SearchResult> results = new ArrayList<>();
+        lastSearchError = "";
+        lastSearchSuccessful = false;
         String domainQuery = buildDomainQuery(rawQuery);
         if (domainQuery.isEmpty()) {
+            lastSearchError = "搜尋關鍵字不可為空。";
             return results;
         }
 
-        if (apiKey == null || apiKey.isBlank()) {
-            throw new SearchException("Missing Tavily API key. Configure TAVILY_API_KEY.");
+        if (!isConfigured()) {
+            lastSearchError = "尚未設定 Tavily API Key。請設定 TAVILY_API_KEY 或 tavily.properties。";
+            System.err.println("[TavilySearcher] " + lastSearchError);
+            return results;
         }
 
         try {
-            String requestBody = buildRequestJson(domainQuery);
+            // Deliberately do not send include_domains: all relevant clothing sites remain searchable.
+            String requestBody = buildRequestJson(domainQuery, false);
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(TAVILY_ENDPOINT))
+                    .uri(endpoint)
                     .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(20))
+                    .timeout(Duration.ofSeconds(25))
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new SearchException("Tavily returned HTTP " + response.statusCode() + ".");
+                lastSearchError = "Tavily API 回應 HTTP " + response.statusCode() + "。";
+                System.err.println("[TavilySearcher] " + lastSearchError);
+                return results;
             }
-            if (!Pattern.compile("\"results\"\\s*:\\s*\\[")
-                    .matcher(response.body()).find()) {
-                throw new SearchException("Tavily response did not contain a results array.");
-            }
-            try {
-                results.addAll(parseSearchResults(response.body()));
-            } catch (IllegalArgumentException e) {
-                throw new SearchException("Tavily returned malformed search results.", e);
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new SearchException("Tavily search was interrupted.", e);
-        } catch (IOException e) {
-            throw new SearchException("Tavily search failed: " + e.getMessage(), e);
-        }
 
+            lastSearchSuccessful = true;
+            results.addAll(parseSearchResults(response.body()));
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            lastSearchError = "Tavily 搜尋連線失敗：" + e.getMessage();
+            System.err.println("[TavilySearcher] " + lastSearchError);
+        }
         return results;
-    }
-
-    public static final class SearchException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        public SearchException(String message) {
-            super(message);
-        }
-
-        public SearchException(String message, Throwable cause) {
-            super(message, cause);
-        }
     }
 
     static List<SearchResult> parseSearchResults(String json) {
@@ -149,7 +280,6 @@ public class TavilySearcher {
         int objectStart = -1;
         boolean inString = false;
         boolean escaped = false;
-        boolean foundArrayEnd = false;
         for (int i = arrayMatcher.end(); i < json.length(); i++) {
             char current = json.charAt(i);
             if (inString) {
@@ -172,20 +302,16 @@ public class TavilySearcher {
                 if (--depth == 0 && objectStart >= 0) {
                     String object = json.substring(objectStart, i + 1);
                     String title = extractJsonString(object, "title");
-                    String url = extractJsonString(object, "url");
+                    String url = normalizeSearchUrl(extractJsonString(object, "url"));
                     String content = extractJsonString(object, "content");
-                    if (!url.isBlank() || !title.isBlank() || !content.isBlank()) {
+                    if (!url.isBlank() && (!title.isBlank() || !content.isBlank())) {
                         results.add(new SearchResult(title, url, content));
                     }
                     objectStart = -1;
                 }
             } else if (current == ']' && depth == 0) {
-                foundArrayEnd = true;
                 break;
             }
-        }
-        if (!foundArrayEnd) {
-            throw new IllegalArgumentException("Unterminated results array.");
         }
         return results;
     }
@@ -248,7 +374,7 @@ public class TavilySearcher {
 
         public SearchResult(String title, String url, String content) {
             this.title = title != null ? title : "";
-            this.url = url != null ? url : "";
+            this.url = normalizeSearchUrl(url);
             this.content = content != null ? content : "";
         }
 
@@ -265,17 +391,39 @@ public class TavilySearcher {
         }
     }
 
+        private static String normalizeSearchUrl(String url) {
+            if (url == null) return "";
+            String value = url.trim();
+            if (value.isBlank() || value.toLowerCase(Locale.ROOT).startsWith("//http:")
+                    || value.toLowerCase(Locale.ROOT).startsWith("//https:")
+                    || value.contains(":default")) {
+                return "";
+            }
+            try {
+                URI uri = URI.create(value);
+                if (uri.getHost() == null
+                        || (!"http".equalsIgnoreCase(uri.getScheme())
+                        && !"https".equalsIgnoreCase(uri.getScheme()))) {
+                    return "";
+                }
+                return uri.toASCIIString();
+            } catch (RuntimeException e) {
+                return "";
+            }
+        }
+
     /**
      * 依序從環境變數、classpath 或專案根目錄的 tavily.properties 載入 API Key
      */
-    private String loadApiKey() {
+    private static String loadApiKey() {
         String envKey = System.getenv("TAVILY_API_KEY");
         if (envKey != null && !envKey.isBlank()) {
             return envKey.trim();
         }
 
         Properties props = new Properties();
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream("tavily.properties")) {
+        try (InputStream in = TavilySearcher.class.getClassLoader()
+                .getResourceAsStream("tavily.properties")) {
             if (in != null) {
                 props.load(in);
                 String key = props.getProperty("tavily.api.key", props.getProperty("TAVILY_API_KEY", ""));
@@ -301,14 +449,27 @@ public class TavilySearcher {
         return "";
     }
 
-    String buildRequestJson(String query) {
-        return "{"
-                + "\"api_key\":\"" + escapeJson(apiKey) + "\","
-                + "\"query\":\"" + escapeJson(query) + "\","
-                + "\"search_depth\":\"advanced\","
-                + "\"max_results\":8,"
-                + "\"exclude_domains\":" + toJsonStringArray(EXCLUDE_DOMAINS)
-                + "}";
+    private String buildRequestJson(String query) {
+        return buildRequestJson(query, false);
+    }
+
+    private String buildRequestJson(String query, boolean restrictDomains) {
+        List<String> includeDomains = new ArrayList<>(INCLUDE_DOMAINS);
+        String lower = query != null ? query.toLowerCase(Locale.ROOT) : "";
+        if (Pattern.compile("(?i)(?<![A-Za-z0-9.])NET(?![A-Za-z0-9])").matcher(lower).find()) {
+            includeDomains.add("net-fashion.net");
+        }
+        StringBuilder json = new StringBuilder("{");
+        json.append("\"api_key\":\"").append(escapeJson(apiKey)).append("\",");
+        json.append("\"query\":\"").append(escapeJson(query)).append("\",");
+        json.append("\"search_depth\":\"basic\",");
+        json.append("\"max_results\":20");
+        if (restrictDomains) {
+            json.append(",\"include_domains\":").append(toJsonStringArray(includeDomains));
+        }
+        json.append(",\"exclude_domains\":").append(toJsonStringArray(EXCLUDE_DOMAINS));
+        json.append("}");
+        return json.toString();
     }
 
     private String toJsonStringArray(List<String> items) {

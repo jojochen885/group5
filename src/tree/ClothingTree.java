@@ -1,14 +1,11 @@
 package tree;
 
 import model.Keyword;
-import model.Product;
-import java.net.URI;
-import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.PriorityQueue;
 import java.util.Set;
 
@@ -20,13 +17,11 @@ public class ClothingTree {
     private String name;
     private ClothingItem root;
     private Set<String> visitedUrls;
-    private Set<String> visitedProductFingerprints;
 
     public ClothingTree(String name) {
         this.name = name;
         this.root = new ClothingItem("服飾", "", false);
         this.visitedUrls = new HashSet<>();
-        this.visitedProductFingerprints = new HashSet<>();
     }
 
     public boolean isEmpty() {
@@ -41,13 +36,9 @@ public class ClothingTree {
      */
     private void add(ClothingItem parent, ClothingItem child) {
         parent.addChild(child);
-        String url = child.getUrl();
-        if (url != null && !url.isEmpty()) {
-            visitedUrls.add(normalizeUrl(url));
-        }
-        String fingerprint = productFingerprint(child);
-        if (!fingerprint.isEmpty()) {
-            visitedProductFingerprints.add(fingerprint);
+        String url = normalizeUrlForDedup(child.getUrl());
+        if (!url.isEmpty()) {
+            visitedUrls.add(url);
         }
     }
 
@@ -75,18 +66,46 @@ public class ClothingTree {
             return false;
         }
 
-        String url = child.getUrl();
-        String normalizedUrl = normalizeUrl(url);
-        if (!normalizedUrl.isEmpty() && visitedUrls.contains(normalizedUrl)) {
-            return false;
-        }
-        String fingerprint = productFingerprint(child);
-        if (!fingerprint.isEmpty() && visitedProductFingerprints.contains(fingerprint)) {
+        String url = normalizeUrlForDedup(child.getUrl());
+        if (!url.isEmpty() && visitedUrls.contains(url)) {
             return false;
         }
         add(parent, child);
 
         return true;
+    }
+
+    /**
+     * Normalize tracking-only URL differences while preserving color/SKU/product identifiers.
+     * Color variants must remain separate candidates so ClothingManager can merge them into
+     * one exact-brand/exact-title card with distinct color links.
+     */
+    private String normalizeUrlForDedup(String value) {
+        if (value == null || value.isBlank()) return "";
+        try {
+            java.net.URI uri = java.net.URI.create(value.trim()).normalize();
+            if (uri.getHost() == null) return value.trim();
+            String path = uri.getRawPath() == null ? "" : uri.getRawPath();
+            if (path.endsWith("/") && path.length() > 1) path = path.substring(0, path.length() - 1);
+            List<String> query = new ArrayList<>();
+            if (uri.getRawQuery() != null) {
+                for (String pair : uri.getRawQuery().split("&")) {
+                    String key = pair.contains("=") ? pair.substring(0, pair.indexOf('=')) : pair;
+                    String lower = key.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.startsWith("utm_") || lower.equals("fbclid") || lower.equals("gclid")
+                            || lower.equals("dclid") || lower.equals("mc_cid") || lower.equals("mc_eid")
+                            || lower.equals("ref") || lower.equals("referrer")) continue;
+                    query.add(pair);
+                }
+            }
+            java.util.Collections.sort(query);
+            return uri.getScheme().toLowerCase(java.util.Locale.ROOT) + "://"
+                    + uri.getHost().toLowerCase(java.util.Locale.ROOT)
+                    + (uri.getPort() < 0 ? "" : ":" + uri.getPort()) + path
+                    + (query.isEmpty() ? "" : "?" + String.join("&", query));
+        } catch (IllegalArgumentException e) {
+            return value.trim();
+        }
     }
 
     private boolean containsNode(ClothingItem node) {
@@ -167,17 +186,18 @@ public class ClothingTree {
             return new ArrayList<>();
         }
 
-        PriorityQueue<ClothingItem> minHeap =
-                new PriorityQueue<>(ClothingTree::compareRanked);
+        PriorityQueue<ClothingItem> minHeap = new PriorityQueue<>(
+            Comparator.comparingDouble(ClothingItem::getSum)
+        );
 
         for (ClothingItem item : candidates) {
             if (item == null || item.getSum() <= 0) {
-             continue;
-         }
+                continue;
+            }
             if (minHeap.size() < k) {
              minHeap.offer(item);
             }
-            else if (compareRanked(item, minHeap.peek()) > 0) {
+            else if (item.getSum() > minHeap.peek().getSum()) {
                 minHeap.poll();
                 minHeap.offer(item);
             }
@@ -191,125 +211,6 @@ public class ClothingTree {
 
         java.util.Collections.reverse(ranked);
         return ranked;
-    }
-
-    public static int compareRanked(ClothingItem left, ClothingItem right) {
-        int scoreOrder = Double.compare(left.getSum(), right.getSum());
-        if (scoreOrder != 0) {
-            return scoreOrder;
-        }
-        int completenessOrder = Integer.compare(productCompleteness(left), productCompleteness(right));
-        if (completenessOrder != 0) {
-            return completenessOrder;
-        }
-        String leftUrl = left.getUrl() != null ? left.getUrl() : "";
-        String rightUrl = right.getUrl() != null ? right.getUrl() : "";
-        int urlOrder = rightUrl.compareToIgnoreCase(leftUrl);
-        return urlOrder != 0 ? urlOrder : rightUrl.compareTo(leftUrl);
-    }
-
-    private static int productCompleteness(ClothingItem item) {
-        Product product = item.getProduct();
-        if (product == null) {
-            return 0;
-        }
-        int completeness = 0;
-        if (product.getBrand() != null && !product.getBrand().isBlank()) completeness++;
-        if (product.getGender() != null && !product.getGender().isBlank()) completeness++;
-        if (product.getCategory() != null && !product.getCategory().isBlank()) completeness++;
-        if (!product.getStyles().isEmpty()) completeness++;
-        if (!product.getColor().isEmpty()) completeness++;
-        if (!product.getMaterial().isEmpty()) completeness++;
-        if (!product.getSize().isEmpty()) completeness++;
-        if (product.getImageUrl() != null && !product.getImageUrl().isBlank()) completeness++;
-        if (product.getPrice() > 0) completeness++;
-        return completeness;
-    }
-
-    private String normalizeUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
-            return "";
-        }
-        try {
-            URI uri = URI.create(rawUrl).normalize();
-            String scheme = uri.getScheme() != null
-                    ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
-            String host = uri.getHost() != null
-                    ? uri.getHost().toLowerCase(Locale.ROOT) : "";
-            int port = uri.getPort();
-            if (("http".equals(scheme) && port == 80)
-                    || ("https".equals(scheme) && port == 443)) {
-                port = -1;
-            }
-            List<String> queryParameters = new ArrayList<>();
-            String rawQuery = uri.getRawQuery();
-            if (rawQuery != null) {
-                for (String parameter : rawQuery.split("&")) {
-                    String key = parameter.split("=", 2)[0].toLowerCase(Locale.ROOT);
-                    if (!isTrackingParameter(key)) {
-                        queryParameters.add(parameter);
-                    }
-                }
-                queryParameters.sort(String.CASE_INSENSITIVE_ORDER);
-            }
-            StringBuilder normalized = new StringBuilder(scheme).append("://").append(host);
-            if (port >= 0) {
-                normalized.append(':').append(port);
-            }
-            String path = uri.getRawPath();
-            if (path != null && !path.isEmpty()) {
-                normalized.append(path);
-            }
-            if (!queryParameters.isEmpty()) {
-                normalized.append('?').append(String.join("&", queryParameters));
-            }
-            return normalized.toString();
-        } catch (IllegalArgumentException e) {
-            return rawUrl;
-        }
-    }
-
-    private boolean isTrackingParameter(String key) {
-        return key.startsWith("utm_") || key.equals("gclid") || key.equals("fbclid")
-                || key.equals("srsltid") || key.equals("ref") || key.equals("source")
-                || key.equals("campaign");
-    }
-
-    private String productFingerprint(ClothingItem item) {
-        if (item == null || !item.isProduct() || item.getProduct() == null) {
-            return "";
-        }
-        Product product = item.getProduct();
-        String title = product.getTitle();
-        if (title == null || title.isBlank()) {
-            return "";
-        }
-        String host = "";
-        if (product.getUrl() != null && !product.getUrl().isBlank()) {
-            String parsedHost = URI.create(product.getUrl()).getHost();
-            if (parsedHost == null) {
-                return "";
-            }
-            host = parsedHost.toLowerCase(Locale.ROOT);
-        }
-        String identity = String.join("|",
-                host,
-                normalizedValue(product.getBrand()),
-                normalizedValue(product.getGender()),
-                normalizedValue(title),
-                normalizedValue(product.getCategory()),
-                normalizedValue(String.join(",", product.getColor())),
-                normalizedValue(String.join(",", product.getSize())));
-        return identity;
-    }
-
-    private String normalizedValue(String value) {
-        if (value == null) {
-            return "";
-        }
-        return Normalizer.normalize(value, Normalizer.Form.NFKC)
-                .toLowerCase(Locale.ROOT)
-                .replaceAll("[^\\p{L}\\p{N}]", "");
     }
 
 

@@ -3,7 +3,15 @@ package crawler;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -29,68 +37,276 @@ public class ScrapeRouter {
             "styleText",
             "description",
             "brand",
-            "Price", "price",
-            "image", "imageUrl", "imageURL",
-            "gender", "size", "category"
+            "Price"
     );
 
     private final HTMLHandler htmlHandler;
     private final TavilySearcher tavilySearcher;
 
+    private final SoNiceCatalog soNice;
+    private final FastRetailingCatalog fastRetailing;
+    private final Map<String, String> fastRetailingCategoryTitles = new ConcurrentHashMap<>();
+
     public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher) {
+        this(htmlHandler, tavilySearcher, null, null);
+    }
+
+    /** Alternate GraphQL endpoint constructor keeps the So Nice parser testable offline. */
+    public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher, String soNiceEndpoint) {
+        this(htmlHandler, tavilySearcher, soNiceEndpoint, null);
+    }
+
+    /** Alternate category API endpoint supports deterministic local-server tests. */
+    public ScrapeRouter(
+            HTMLHandler htmlHandler,
+            TavilySearcher tavilySearcher,
+            String soNiceEndpoint,
+            String fastRetailingEndpoint) {
         this.htmlHandler = htmlHandler;
         this.tavilySearcher = tavilySearcher;
+        this.soNice = soNiceEndpoint == null || soNiceEndpoint.isBlank()
+                ? new SoNiceCatalog(htmlHandler) : new SoNiceCatalog(htmlHandler, soNiceEndpoint);
+        this.fastRetailing = new FastRetailingCatalog(htmlHandler, fastRetailingEndpoint);
+    }
+
+    // ===== GU / Uniqlo 屬性頁：商品代碼 + 頁面名稱 =====
+    // 例：https://www.uniqlo.com/tw/hmall/test/u0000000055361/zh_TW/materialCare.html
+    // shippingAndReturns（運送與退貨）是政策文字，抓進來只會讓「運送」「退貨」混進關鍵字，所以不抓。
+    private static final String[] ATTRIBUTE_PAGES = {"features", "instruction", "materialCare"};
+    private static final int MAX_ATTRIBUTE_TEXT = 1500; // 每頁文字上限，避免版權、導覽雜訊過多
+
+    /**
+     * 依 GU / Uniqlo 商品網址（前端頁或 d.xxx.com 的 JSON API 網址皆可，需含 productCode）組出屬性頁網址。
+     * 不是 GU / Uniqlo 或找不到商品代碼時回傳空 List。
+     */
+    public static List<String> attributePageUrls(String url) {
+        List<String> urls = new java.util.ArrayList<>();
+        if (url == null) return urls;
+        String lower = url.toLowerCase(Locale.ROOT);
+        String host;
+        if (lower.contains("uniqlo.com")) {
+            host = "https://www.uniqlo.com";
+        } else if (lower.contains("gu-global.com")) {
+            host = "https://www.gu-global.com";
+        } else {
+            return urls;
+        }
+        Matcher m = PRODUCT_CODE_PATTERN.matcher(url);
+        if (!m.find()) return urls;
+        String code = m.group(1);
+        for (String page : ATTRIBUTE_PAGES) {
+            urls.add(host + "/tw/hmall/test/" + code + "/zh_TW/" + page + ".html");
+        }
+        return urls;
+    }
+
+    /** 抓 GU / Uniqlo 的屬性頁並合併成純文字（材質、特色、使用說明）。任何一頁失敗就略過那一頁。 */
+    private String fetchAttributeText(String productUrl) {
+        if (htmlHandler == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String pageUrl : attributePageUrls(productUrl)) {
+            String text = htmlHandler.getBody(htmlHandler.getHTML(pageUrl));
+            if (text == null || text.isBlank()) continue;
+            if (text.length() > MAX_ATTRIBUTE_TEXT) text = text.substring(0, MAX_ATTRIBUTE_TEXT);
+            sb.append(text).append(' ');
+        }
+        return sb.toString().trim();
+    }
+
+    /**
+     * 展開入口頁（商品列表頁），回傳其中的商品連結與文字，供 URLFrontier.add 使用：
+     * So Nice 與 GU／UNIQLO 使用各自的商品目錄 API；其他網站則解析 HTML 連結。
+     */
+    public List<HTMLHandler.LinkExtractor.LinkInfo> expandHub(String hubUrl, int maxItems) {
+        return expandHub(hubUrl, maxItems, List.of());
+    }
+
+    public List<HTMLHandler.LinkExtractor.LinkInfo> expandHub(
+            String hubUrl, int maxItems, List<String> searchTerms) {
+        List<HTMLHandler.LinkExtractor.LinkInfo> out = new java.util.ArrayList<>();
+        if (hubUrl == null || htmlHandler == null) return out;
+
+        if (FastRetailingCatalog.isCategoryUrl(hubUrl)) {
+            FastRetailingCatalog.CategoryResult result =
+                    fastRetailing.fetchCategory(hubUrl, maxItems, searchTerms);
+            if (!result.getTitle().isBlank()) {
+                fastRetailingCategoryTitles.put(hubUrl, result.getTitle());
+            }
+            if (!result.isSuccessful()) return out;
+            for (FastRetailingCatalog.Item item : result.getItems()) {
+                out.add(new HTMLHandler.LinkExtractor.LinkInfo(item.getUrl(), item.getTitle()));
+            }
+            return out;
+        }
+
+        if (SoNiceCatalog.isSoNiceUrl(hubUrl)) {
+            int categoryId = SoNiceCatalog.categoryIdOf(hubUrl);
+            if (categoryId > 0) {
+                for (SoNiceCatalog.Item it : soNice.fetchCategory(categoryId, maxItems)) {
+                    out.add(new HTMLHandler.LinkExtractor.LinkInfo(it.url, it.title));
+                }
+            }
+            return out;
+        }
+        String lower = hubUrl.toLowerCase(Locale.ROOT);
+        if (lower.contains("uniqlo.com") || lower.contains("gu-global.com")) return out;
+        return new HTMLHandler.LinkExtractor().extractLinksInfo(hubUrl, htmlHandler.getHTML(hubUrl));
+    }
+
+    /** 列表階段已經知道圖片的商品（目前是 So-nice）回傳圖片網址，其他回傳 null。 */
+    public String knownImageUrl(String url) {
+        SoNiceCatalog.Item it = soNice.lookup(url);
+        return it == null ? null : it.imageUrl;
+    }
+
+    /** Returns the cached GraphQL item for a So Nice product URL, if its category was expanded. */
+    public SoNiceCatalog.Item knownSoNiceItem(String url) {
+        return soNice.lookup(url);
+    }
+
+    public FastRetailingCatalog.Item knownFastRetailingItem(String url) {
+        return fastRetailing.lookup(url);
+    }
+
+    public String fastRetailingCategoryTitle(String categoryUrl) {
+        String title = fastRetailingCategoryTitles.get(categoryUrl);
+        String brand = categoryUrl != null && categoryUrl.toLowerCase(Locale.ROOT).contains("gu-global.com")
+                ? "GU" : "UNIQLO";
+        if (title != null && !title.isBlank()) {
+            return title.regionMatches(true, 0, brand, 0, brand.length())
+                    ? title : brand + " " + title;
+        }
+        String code = FastRetailingCatalog.categoryCodeOf(categoryUrl);
+        return code == null ? brand + " 分類" : brand + " " + code;
+    }
+
+    public String fastRetailingProductDetailApiUrl(String productUrl) {
+        return fastRetailing.productDetailApiUrl(productUrl);
+    }
+
+    public void prefetchFastRetailingProductDetails(List<String> productUrls) {
+        if (productUrls == null || productUrls.isEmpty()) return;
+        Set<String> uniqueUrls = new LinkedHashSet<>(productUrls);
+        ExecutorService executor = Executors.newFixedThreadPool(
+                Math.min(8, uniqueUrls.size()), runnable -> {
+                    Thread thread = new Thread(runnable, "wear-finder-fast-retailing-detail");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        List<Future<?>> requests = new java.util.ArrayList<>();
+        try {
+            for (String productUrl : uniqueUrls) {
+                requests.add(executor.submit(
+                        () -> fetchFastRetailingProductDetails(productUrl)));
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            for (Future<?> request : requests) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new TimeoutException("商品細節 API 預抓超過 20 秒");
+                request.get(remaining, TimeUnit.NANOSECONDS);
+            }
+        } catch (TimeoutException e) {
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch timed out: "
+                    + e.getMessage());
+            for (Future<?> request : requests) request.cancel(true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            for (Future<?> request : requests) request.cancel(true);
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch interrupted.");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch failed: "
+                    + cause.getMessage());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    public String fetchFastRetailingProductDetails(String productUrl) {
+        FastRetailingCatalog.Item item = fastRetailing.lookup(productUrl);
+        if (item == null || !item.tryStartDetailFetch()) {
+            return item == null ? "" : item.getDetailText();
+        }
+        String detailText = fetchAndParseProductApi(productUrl);
+        fastRetailing.storeDetailText(productUrl, detailText);
+        return detailText;
     }
 
     /**
     - 依網址特性分流抓取與解析內容：
     - 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API
-    - 2. 已知動態網站（目前為 StyleHint）-> 走 Tavily 補抓
+    - 2. 其他已知網址的動態網站（include_domains 中的網址）-> 走 Tavily 補抓
     - 3. 一般網頁 -> 抓 HTML + 額外 JSON 屬性 + 隱藏屬性擷取 + getBody 純文字
     - 4. 以上皆無有效內容 -> Tavily 備援
      */
+    /**
+     * 依網址特性分流抓取與解析內容：
+     * 0. So Nice 商品：優先使用列表 GraphQL 已取得的商品資料。
+     * 1. GU／UNIQLO：商品代碼 JSON API 與屬性頁。
+     * 2. 動態網站：先使用 Tavily 文字，失敗再嘗試一般 HTML／JSON。
+     * 3. 一般網頁：擷取 HTML、內嵌 JSON、隱藏屬性與頁面文字。
+     * 4. 以上皆無有效內容時，才使用 Tavily 備援。
+     */
     public String fetchContent(String targetUrl, String fallbackQuery) {
+        if (ProductUrlPolicy.isDemandwareVariationEndpoint(targetUrl)) {
+            return "";
+        }
         String effectiveQuery = (fallbackQuery != null && !fallbackQuery.isBlank())
                 ? fallbackQuery
                 : targetUrl;
 
-        // 1. 重要但HTML 沒有寫名稱的網站（GU / Uniqlo）-> 抓其專屬 JSON API
+        if (isOtherDynamicSpaSite(targetUrl)) {
+            String dynamicText = searchWithTavily(effectiveQuery);
+            if (isValidContent(dynamicText)) return dynamicText;
+            // A failed dynamic-site lookup still gets the generic HTML/JSON parser below.
+        }
+
+        String pageContent = fetchPageContent(targetUrl);
+        if (isValidContent(pageContent)) {
+            return pageContent;
+        }
+        return searchWithTavily(effectiveQuery);
+    }
+
+    /**
+     * 只回傳由目標頁面或其商品 API 擷取的內容，不使用 Tavily 搜尋摘要。
+     */
+    public String fetchPageContent(String targetUrl) {
+        if (targetUrl == null || targetUrl.isBlank()
+                || ProductUrlPolicy.isDemandwareVariationEndpoint(targetUrl)) {
+            return "";
+        }
+
+        SoNiceCatalog.Item soNiceItem = soNice.lookup(targetUrl);
+        if (soNiceItem != null) {
+            return soNiceItem.title;
+        }
+        FastRetailingCatalog.Item fastRetailingItem = fastRetailing.lookup(targetUrl);
+        if (fastRetailingItem != null) {
+            return fastRetailingItem.getTitle() + " "
+                    + String.join(" ", fastRetailingItem.getCategoryNames());
+        }
+
         if (isProductUrl(targetUrl)) {
             String apiText = fetchAndParseProductApi(targetUrl);
             if (!apiText.isBlank()) {
-                return apiText;
+                String attrText = fetchAttributeText(targetUrl);
+                return attrText.isBlank() ? apiText : apiText + " " + attrText;
             }
-            return searchWithTavily(effectiveQuery);
         }
 
-        // 2. 已知動態網站（目前為 StyleHint）-> 走 Tavily 補抓
-        if (isOtherDynamicSpaSite(targetUrl)) {
-            return searchWithTavily(effectiveQuery);
-        }
-
-        // 3. 一般網頁 -> 抓 HTML、補抓內嵌 JSON/隱藏屬性，再走 HTMLHandler.getBody 萃取純文字
-        if (htmlHandler != null && targetUrl != null && !targetUrl.isBlank()) {
+        if (htmlHandler != null) {
             String html = htmlHandler.getHTML(targetUrl);
             if (html != null && !html.isBlank()) {
-                String combined = mergeGeneralPageContent(targetUrl, html);
-                if (isValidContent(combined)) {
-                    return combined;
-                }
+                return mergeGeneralPageContent(targetUrl, html);
             }
         }
-
-        // 4. 以上皆無有效內容 -> Tavily 備援
-        return searchWithTavily(effectiveQuery);
+        return "";
     }
 
     // 整合一般網頁的額外 JSON 屬性、隱藏屬性與 getBody 純文字
     private String mergeGeneralPageContent(String targetUrl, String html) {
         StringBuilder combined = new StringBuilder();
-
-        String metadataText = extractMetaProductMetadata(html);
-        if (!metadataText.isBlank()) {
-            combined.append(metadataText).append(" ");
-        }
 
         String extraJsonText = extractExtraJsonAttributes(html);
         if (!extraJsonText.isBlank()) {
@@ -110,99 +326,6 @@ public class ScrapeRouter {
         }
 
         return collapseWhitespace(combined.toString());
-    }
-
-    private String extractMetaProductMetadata(String html) {
-        Set<String> values = new LinkedHashSet<>();
-        int searchFrom = 0;
-        while (searchFrom < html.length()) {
-            int tagStart = indexOfIgnoreCase(html, "<meta", searchFrom);
-            if (tagStart < 0) {
-                break;
-            }
-            int tagEnd = findTagEnd(html, tagStart + 5);
-            if (tagEnd < 0) {
-                break;
-            }
-            String tag = html.substring(tagStart, tagEnd + 1);
-            String property = extractAttribute(tag, "property");
-            if (property.isBlank()) {
-                property = extractAttribute(tag, "name");
-            }
-            String normalizedProperty = property.toLowerCase(Locale.ROOT);
-            if (normalizedProperty.equals("og:title")
-                    || normalizedProperty.equals("og:image")
-                    || normalizedProperty.equals("og:image:secure_url")
-                    || normalizedProperty.equals("og:price:amount")
-                    || normalizedProperty.equals("product:price:amount")
-                    || normalizedProperty.equals("product:price:currency")
-                    || normalizedProperty.equals("product:brand")) {
-                String value = extractAttribute(tag, "content");
-                if (!value.isBlank()) {
-                    values.add(normalizedProperty.contains("price") ? "price " + value : value);
-                }
-            }
-            searchFrom = tagEnd + 1;
-        }
-        return String.join(" ", values);
-    }
-
-    private String extractAttribute(String tag, String attributeName) {
-        int searchFrom = 0;
-        while (searchFrom < tag.length()) {
-            int start = indexOfIgnoreCase(tag, attributeName, searchFrom);
-            if (start < 0) {
-                return "";
-            }
-            int end = start + attributeName.length();
-            if ((start > 0 && isAttributeNameCharacter(tag.charAt(start - 1)))
-                    || (end < tag.length() && isAttributeNameCharacter(tag.charAt(end)))) {
-                searchFrom = end;
-                continue;
-            }
-            int valueStart = skipWhitespace(tag, end);
-            if (valueStart >= tag.length() || tag.charAt(valueStart) != '=') {
-                searchFrom = end;
-                continue;
-            }
-            valueStart = skipWhitespace(tag, valueStart + 1);
-            if (valueStart >= tag.length()) {
-                return "";
-            }
-            char quote = tag.charAt(valueStart);
-            if (quote == '"' || quote == '\'') {
-                int valueEnd = tag.indexOf(quote, valueStart + 1);
-                return valueEnd >= 0 ? tag.substring(valueStart + 1, valueEnd).trim() : "";
-            }
-            int valueEnd = valueStart;
-            while (valueEnd < tag.length() && !Character.isWhitespace(tag.charAt(valueEnd))
-                    && tag.charAt(valueEnd) != '>') {
-                valueEnd++;
-            }
-            return tag.substring(valueStart, valueEnd).trim();
-        }
-        return "";
-    }
-
-    private boolean isAttributeNameCharacter(char character) {
-        return Character.isLetterOrDigit(character) || character == '-' || character == '_';
-    }
-
-    private int findTagEnd(String html, int start) {
-        char quote = 0;
-        for (int position = start; position < html.length(); position++) {
-            char current = html.charAt(position);
-            if (quote != 0) {
-                if (current == quote) {
-                    quote = 0;
-                }
-            } else if (current == '"' || current == '\'') {
-                quote = current;
-            } else if (current == '>') {
-                return position;
-            }
-        }
-        return -1;
     }
 
     // 判斷是否為 Uniqlo 和 GU 台灣商品網址或 API 網址
@@ -238,6 +361,7 @@ public class ScrapeRouter {
         if (url == null) {
             return "";
         }
+
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.contains("d.gu-global.com/tw/p/product/detail")
                 || lower.contains("d.uniqlo.com/tw/p/product/detail")) {
@@ -328,38 +452,19 @@ public class ScrapeRouter {
                     continue;
                 }
                 valueStart = skipWhitespace(jsonPayload, valueStart + 1);
-                if (valueStart >= jsonPayload.length()) {
-                    break;
-                }
-                String value;
-                int valueEnd;
-                if (jsonPayload.charAt(valueStart) == '"') {
-                    valueEnd = findUnescapedQuote(jsonPayload, valueStart + 1);
-                    if (valueEnd < 0) {
-                        break;
-                    }
-                    value = decodeUnicodeEscapes(
-                            jsonPayload.substring(valueStart + 1, valueEnd)).trim();
-                    searchFrom = valueEnd + 1;
-                } else if (Character.isDigit(jsonPayload.charAt(valueStart))) {
-                    valueEnd = valueStart;
-                    while (valueEnd < jsonPayload.length()
-                            && (Character.isDigit(jsonPayload.charAt(valueEnd))
-                            || jsonPayload.charAt(valueEnd) == '.')) {
-                        valueEnd++;
-                    }
-                    value = jsonPayload.substring(valueStart, valueEnd).trim();
-                    if ("price".equalsIgnoreCase(key)) {
-                        value = "price " + value;
-                    }
-                    searchFrom = valueEnd;
-                } else {
+                if (valueStart >= jsonPayload.length() || jsonPayload.charAt(valueStart) != '"') {
                     searchFrom = fieldStart + field.length();
                     continue;
                 }
+                int valueEnd = findUnescapedQuote(jsonPayload, valueStart + 1);
+                if (valueEnd < 0) {
+                    break;
+                }
+                String value = decodeUnicodeEscapes(jsonPayload.substring(valueStart + 1, valueEnd)).trim();
                 if (!value.isEmpty()) {
                     collected.add(value);
                 }
+                searchFrom = valueEnd + 1;
             }
         }
 
@@ -555,19 +660,24 @@ public class ScrapeRouter {
         if (tavilySearcher == null || query == null || query.isBlank()) {
             return "";
         }
-        List<String> snippets = tavilySearcher.search(query);
-        if (snippets == null || snippets.isEmpty()) {
+        try {
+            List<String> snippets = tavilySearcher.search(query);
+            if (snippets == null || snippets.isEmpty()) {
+                return "";
+            }
+            StringBuilder combined = new StringBuilder();
+            for (String snippet : snippets) {
+                if (snippet != null && !snippet.isBlank()) {
+                    if (combined.length() > 0) {
+                        combined.append(' ');
+                    }
+                    combined.append(snippet);
+                }
+            }
+            return collapseWhitespace(combined.toString());
+        } catch (Exception e) {
+            System.err.println("[ScrapeRouter] Tavily fallback failed for query \"" + query + "\": " + e.getMessage());
             return "";
         }
-        StringBuilder combined = new StringBuilder();
-        for (String snippet : snippets) {
-            if (snippet != null && !snippet.isBlank()) {
-                if (combined.length() > 0) {
-                    combined.append(' ');
-                }
-                combined.append(snippet);
-            }
-        }
-        return collapseWhitespace(combined.toString());
     }
 }

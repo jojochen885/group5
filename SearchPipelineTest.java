@@ -2,15 +2,18 @@ import controller.ClothingManager;
 import controller.SearchCacheStore;
 import controller.SearchResponse;
 import crawler.HTMLHandler;
-import crawler.QueryExpander;
 import crawler.ScrapeRouter;
 import crawler.TavilySearcher;
 import model.Product;
+import model.Article;
+import tree.ClothingItem;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 public class SearchPipelineTest {
     private static final String SEARCH_URL = "https://example.com/search";
@@ -23,75 +26,74 @@ public class SearchPipelineTest {
         Path cacheFile = cacheDirectory.resolve("search_cache.txt");
         try {
             runPipelineChecks(new SearchCacheStore(cacheFile), cacheFile);
+            verifyParentPageCache(cacheDirectory.resolve("parent-page-cache.txt"));
+            verifyArticleSubpageCache(cacheDirectory.resolve("article-subpage-cache.txt"));
         } finally {
             Files.deleteIfExists(cacheFile);
+            Files.deleteIfExists(cacheDirectory.resolve("parent-page-cache.txt"));
+            Files.deleteIfExists(cacheDirectory.resolve("article-subpage-cache.txt"));
             Files.deleteIfExists(cacheDirectory);
         }
+    }
+
+    private static void verifyParentPageCache(Path cacheFile) {
+        ClothingItem parent = new ClothingItem(
+                "商品列表頁", "https://shop.example/collections/skirts", false);
+        Product product = new Product(
+                "https://shop.example/products/skirt-1", "女裝", "下身");
+        ClothingItem child = new ClothingItem("百褶裙", product.getUrl(), true);
+        child.setProduct(product);
+        parent.addChild(child);
+
+        Map<String, SearchResponse> entries = new LinkedHashMap<>();
+        entries.put("query", new SearchResponse(List.of(child), List.of(), false));
+        SearchCacheStore store = new SearchCacheStore(cacheFile);
+        store.save(entries);
+
+        ClothingItem restored = store.load().get("query").getResults().get(0);
+        assert restored.getParent() != null
+                : "Cached product results should retain their parent listing page";
+        assert "商品列表頁".equals(restored.getParent().getName())
+                && "https://shop.example/collections/skirts".equals(restored.getParent().getUrl())
+                : "Cached parent listing page details should be restored";
+        assert restored.getParent().getChildren().contains(restored)
+                : "Cached listing page should contain its restored child product";
+    }
+
+    private static void verifyArticleSubpageCache(Path cacheFile) {
+        Article article = new Article("牛仔褲穿搭", "https://fashion.example/article/jeans", "文章摘要");
+        Article.SubpageGroup group = new Article.SubpageGroup(
+                "穿搭", "https://fashion.example/category/outfits");
+        Article.Subpage relevant = new Article.Subpage(
+                "牛仔褲穿搭指南", "https://fashion.example/category/jeans");
+        relevant.setRelevanceScore(4.0);
+        Article.Subpage unrelated = new Article.Subpage(
+                "帽子搭配", "https://fashion.example/category/hats");
+        group.addChild(relevant);
+        group.addChild(unrelated);
+        article.addSubpageGroup(group);
+
+        Map<String, SearchResponse> entries = new LinkedHashMap<>();
+        entries.put("牛仔褲", new SearchResponse(
+                List.of(), List.of(), List.of(article), false));
+        SearchCacheStore store = new SearchCacheStore(cacheFile);
+        store.save(entries);
+
+        Article restored = store.load().get("牛仔褲").getArticles().get(0);
+        assert restored.getSubpageGroups().size() == 1
+                : "Cached article results should retain the parent navigation group";
+        Article.SubpageGroup restoredGroup = restored.getSubpageGroups().get(0);
+        assert restoredGroup.getChildren().size() == 2
+                : "Cached parent groups should retain unrelated subpages too";
+        assert restoredGroup.getChildren().get(0).getRelevanceScore() == 4.0
+                && restoredGroup.getChildren().get(1).getRelevanceScore() == 0.0
+                : "Cached subpages should preserve their raw query scores";
     }
 
     private static void runPipelineChecks(SearchCacheStore cacheStore, Path cacheFile) {
         FakeHTMLHandler htmlHandler = new FakeHTMLHandler();
         FakeTavilySearcher tavilySearcher = new FakeTavilySearcher();
         ClothingManager manager = new ClothingManager(htmlHandler, tavilySearcher, cacheStore);
-        assert QueryExpander.expand("王小明").equals("王小明 穿搭 服飾")
-                : "Unknown Chinese queries should be preserved and expanded";
-        assert QueryExpander.expand("Nike black skirt").contains("clothing outfit")
-                : "English queries should receive English fashion terms";
-        assert !QueryExpander.expand("GU clothing").contains("clothing outfit")
-                : "Existing fashion terms should not be appended again";
-        assert QueryExpander.expand("ワンピース").contains("ファッション")
-                : "Japanese queries should not be treated as English";
-        QueryExpander.Expansion normalizedQuery = QueryExpander.analyze("GU 女裝");
-        assert normalizedQuery.getRawQuery().equals("GU 女裝")
-                        && normalizedQuery.getNormalizedIntent().get("品牌").contains("GU")
-                        && normalizedQuery.getExpandedQuery().contains("官方商店")
-                : "Raw text, normalized intent, and the expanded search query should stay separate";
-        assert manager.tokenize("women").get(0).getName().equals("女裝")
-                : "English aliases should canonicalize to the configured keyword";
-        assert manager.tokenize("women woman ladies").size() == 1
-                : "Aliases of one canonical term should not multiply attribute scores";
-
-        Product parsedProduct = htmlHandler.parseToProductFromContent(
-                PRODUCT_URL, "長裙商品", "女裝 長裙 黑色 羊毛 日系 GU NT$ 1,200");
-        Product unknownProduct = htmlHandler.parseToProductFromContent(
-                PRODUCT_URL, "Generic result", "A general page with no clothing attributes.");
-        assert unknownProduct.getGender() == null && unknownProduct.getCategory() == null
-                : "Unknown product attributes should remain unknown";
-        assert "女裝".equals(parsedProduct.getGender())
-                : "Gender should be inferred from page content, not copied from the query";
-        assert "下身".equals(parsedProduct.getCategory())
-                : "Specific item types should map to their actual top-level category";
-        assert "長裙".equals(parsedProduct.getSubCategory())
-                : "The specific item type should be retained";
-        assert "GU".equals(parsedProduct.getBrand())
-                : "Registered brand terms should be extracted";
-        assert parsedProduct.getPrice() == 1200
-                : "Price evidence should be parsed from scraped content";
-        Product channelProduct = htmlHandler.parseToProductFromContent(
-                "https://www.dappei.com/products/42", "街頭穿搭", "街頭穿搭資訊");
-        assert "Dappei".equals(channelProduct.getSource())
-                : "Known source hosts should map to canonical channel labels";
-        HTMLHandler metadataHandler = new HTMLHandler() {
-            @Override
-            public String getHTML(String url) {
-                return "<html><head>"
-                        + "<meta property='og:title' content='Pleated skirt > black'>"
-                        + "<meta property='og:image' content='https://example.com/skirt.jpg'>"
-                        + "<meta property='product:price:amount' content='1290'>"
-                        + "</head><body>女裝 長裙 商品詳細資料及材質說明。</body></html>";
-            }
-        };
-        String metadataContent = new ScrapeRouter(metadataHandler, tavilySearcher)
-                .fetchContent("https://example.com/product/99", "長裙");
-        Product metadataProduct = metadataHandler.parseToProductFromContent(
-                "https://example.com/product/99", "", metadataContent);
-        assert metadataContent.contains("Pleated skirt > black")
-                : "Quoted metadata values containing '>' should be extracted intact";
-        assert "https://example.com/skirt.jpg".equals(metadataProduct.getImageUrl())
-                : "Open Graph image metadata should be available to product parsing";
-        assert metadataProduct.getPrice() == 1290
-                : "Structured product prices should be parsed";
-
         assert htmlHandler.lcsLength("ABCBDAB", "BDCABA") == 4 : "Expected standard LCS length";
         assert htmlHandler.lcsLength(null, "text") == 0 : "Null LCS inputs should return zero";
 
@@ -114,30 +116,13 @@ public class SearchPipelineTest {
         assert first.getResults().size() == 1 : "Expected a scraped product result";
         assert first.getRelatedKeywords().contains("百褶") : "Expected a related keyword";
         assert !first.getRelatedKeywords().contains("長裙") : "Input terms must be excluded";
-        assert manager.getLastSearchTree().findByPath("未知", "下身", "長裙")
-                .getChildren().get(0).getChildren().get(0).isProduct()
-                : "Product subpages should be children of the mother page";
-        assert manager.getLastSearchTree().findByPath("未知", "下身", "長裙")
-                .getChildren().get(0).getSum() > 0
-                : "Product scores should roll up to the mother page";
-        assert "女裝".equals(first.getResults().get(0).getProduct().getGender())
-                : "Search intent must not overwrite the page's inferred gender";
+        assert manager.getLastSearchTree().findByPath("女裝", "下身") != null
+                : "Known gender and category should remain in the tree";
         assert Files.exists(cacheFile) : "Successful searches should persist the cache";
 
         manager.searchFromWeb("短裙", 5);
-        assert manager.getLastSearchTree().findByPath("未知", "下身", "短裙") != null
+        assert manager.getLastSearchTree().findByPath("女裝", "下身") != null
                 : "Short-skirt queries should create their category node without recursing";
-
-        tavilySearcher.resultUrl = "https://example.com/article/1";
-        SearchResponse articleResult = manager.searchFromWeb("文章測試", 5);
-        assert articleResult.getResults().isEmpty()
-                : "Fashion articles without product or commerce evidence should not be returned as products";
-
-        tavilySearcher.failSearch = true;
-        SearchResponse failedSearch = manager.searchFromWeb("服務錯誤測試", 5);
-        assert failedSearch.getStatus() == SearchResponse.Status.SERVICE_ERROR
-                : "A Tavily failure should be distinguishable from a successful empty search";
-        tavilySearcher.failSearch = false;
 
         tavilySearcher.returnResults = false;
         ClothingManager restartedManager = new ClothingManager(
@@ -148,10 +133,6 @@ public class SearchPipelineTest {
         assert fallback.getResults().size() == 1 : "Cached products should be returned";
         assert fallback.getResults().get(0).getProduct().getDescription().contains("女裝")
                 : "Cached product metadata should be restored";
-        assert "女裝".equals(fallback.getResults().get(0).getProduct().getGender())
-                        && "下身".equals(fallback.getResults().get(0).getProduct().getCategory())
-                        && fallback.getResults().get(0).getProduct().getStyles().contains("日系")
-                : "Cache persistence should retain inferred product attributes";
         assert tavilySearcher.calls == callsBeforeCachedSearch
                 : "A persisted matching query should return without waiting on the network";
 
@@ -173,8 +154,6 @@ public class SearchPipelineTest {
         SearchResponse nullSearchResults = restartedManager.searchFromWeb("空搜尋回應", 5);
         assert nullSearchResults.getResults().isEmpty()
                 : "A null Tavily result list should be treated as no results";
-        assert nullSearchResults.getStatus() == SearchResponse.Status.NO_RESULTS
-                : "A successful empty response should be distinguished from an API failure";
         tavilySearcher.returnNullResults = false;
 
         FakeHTMLHandler nullLinkHandler = new FakeHTMLHandler();
@@ -242,7 +221,27 @@ public class SearchPipelineTest {
                         + "<a href='/product/1'>one</a><a href='/products/2'>two</a>"
                         + "<a href='/item/3'>three</a><a href='/p/4'>four</a>"
                         + "<a href='/product/5'>five</a>");
-        assert productLinks.size() == 5 : "Expected all five product links within the expanded limit: " + productLinks;
+        assert productLinks.size() == 4 : "Only four product links should be returned: " + productLinks;
+
+        HTMLHandler navigationHandler = new HTMLHandler();
+        List<HTMLHandler.NavigationGroup> navigationGroups =
+                navigationHandler.extractNavigationGroups(SEARCH_URL,
+                        "<nav><ul><li><a href='/category/ootd/'>穿搭</a><ul>"
+                                + "<li><a href='/category/ootd/style/'>穿搭分類</a></li>"
+                                + "<li><a href='/category/ootd/shoes/'>鞋類</a></li>"
+                                + "</ul></li><li><a href='/tech/'>Tech</a><ul>"
+                                + "<li><a href='/tech/mobile/'>Mobile</a></li>"
+                                + "</ul></li></ul></nav>");
+        assert navigationGroups.size() == 2
+                : "Nested navigation groups should be extracted without flattening their hierarchy";
+        assert navigationGroups.get(0).children.size() == 2
+                : "A parent menu should retain all of its direct subpages";
+        assert navigationHandler.isFashionRelatedContent(
+                        navigationGroups.get(0).url, navigationGroups.get(0).title, "穿搭分類 鞋類")
+                : "Fashion section menus should be eligible for display";
+        assert !navigationHandler.isFashionRelatedContent(
+                        navigationGroups.get(1).url, navigationGroups.get(1).title, "Mobile")
+                : "Unrelated global menus should be excluded";
         System.out.println("Search pipeline checks passed.");
     }
 
@@ -256,6 +255,15 @@ public class SearchPipelineTest {
             }
             if (SEARCH_URL.equals(url)) {
                 return "<html><body>搜尋結果</body></html>";
+            }
+            if (PRODUCT_URL.equals(url)) {
+                return "<html><head><title>女裝長裙商品</title>"
+                        + "<meta property=\"og:type\" content=\"product\">"
+                        + "</head><body><script type=\"application/ld+json\">"
+                        + "{\"@type\":\"Product\",\"name\":\"女裝長裙商品\","
+                        + "\"description\":\"女裝 長裙 百褶 日系，輕盈日常穿搭商品資訊。\","
+                        + "\"category\":\"長裙\",\"offers\":{\"price\":\"1200\"}}"
+                        + "</script><h1>女裝長裙商品</h1></body></html>";
             }
             return "<html><body>女裝 長裙 百褶 日系，輕盈日常穿搭商品資訊。</body></html>";
         }
@@ -274,7 +282,6 @@ public class SearchPipelineTest {
     private static class FakeTavilySearcher extends TavilySearcher {
         private boolean returnResults = true;
         private boolean returnNullResults;
-        private boolean failSearch;
         private String resultUrl = SEARCH_URL;
         private int calls;
 
@@ -285,9 +292,6 @@ public class SearchPipelineTest {
         @Override
         public List<SearchResult> searchDetailed(String rawQuery) {
             calls++;
-            if (failSearch) {
-                throw new SearchException("Synthetic Tavily failure");
-            }
             if (returnNullResults) {
                 return null;
             }

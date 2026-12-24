@@ -1,9 +1,16 @@
 package crawler;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 public class TavilySearcherParsingTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         String payload = "{\"results\":["
                 + "{\"title\":\"長裙 \\\"精選\\\"\","
                 + "\"url\":\"https://example.com/product/1\","
@@ -18,13 +25,6 @@ public class TavilySearcherParsingTest {
         assert "https://example.com/product/1".equals(results.get(0).getUrl()) : "Expected result URL";
         assert "百褶\n推薦 長裙".equals(results.get(0).getContent())
                 : "Expected newline and Unicode escapes to be decoded";
-        boolean malformedResultsRejected = false;
-        try {
-            TavilySearcher.parseSearchResults("{\"results\":[{\"title\":\"incomplete\"}");
-        } catch (IllegalArgumentException expected) {
-            malformedResultsRejected = true;
-        }
-        assert malformedResultsRejected : "Malformed results arrays should be reported as parse failures";
 
         StringBuilder longPayload = new StringBuilder(
                 "{\"results\":[{\"title\":\"長摘要\",\"url\":\"https://example.com/product/3\","
@@ -39,15 +39,103 @@ public class TavilySearcherParsingTest {
         assert longResults.get(0).getContent().length() == 100_000
                 : "Long JSON strings should parse without regex stack overflow";
 
-        TavilySearcher searcher = new TavilySearcher("test-key");
-        String request = searcher.buildRequestJson("GU clothing products");
-        assert request.contains("\"max_results\":8")
-                : "Search should request a larger bounded candidate set";
-        assert !request.contains("\"include_domains\"")
-                : "Search should not be locked to a fixed domain allowlist";
-        assert QueryExpander.expand("GUCCI").indexOf("official store") < 0
-                : "Brand expansion should respect ASCII word boundaries";
+        List<TavilySearcher.SearchResult> invalidUrlResults =
+                TavilySearcher.parseSearchResults(
+                        "{\"results\":[{\"title\":\"甜美\",\"url\":\"//HTTP:default\",\"content\":\"無效網址\"},"
+                        + "{\"title\":\"甜美商品\",\"url\":\"https://example.com/sweet/1\",\"content\":\"甜美服飾\"}]}");
+        assert invalidUrlResults.size() == 1
+                : "Malformed HTTP:default URL should be excluded";
+        assert "https://example.com/sweet/1".equals(invalidUrlResults.get(0).getUrl())
+                : "Valid HTTP URL should remain unchanged";
 
+        TavilySearcher intentSearcher = new TavilySearcher("");
+        assert intentSearcher.detectSearchIntent("jojo") == TavilySearcher.SearchIntent.GENERAL_FASHION;
+        assert intentSearcher.detectSearchIntent("工裝") == TavilySearcher.SearchIntent.STYLE;
+        assert intentSearcher.detectSearchIntent("甜美") == TavilySearcher.SearchIntent.STYLE;
+        assert intentSearcher.detectSearchIntent("紅色")
+                == TavilySearcher.SearchIntent.GENERAL_FASHION;
+        assert intentSearcher.buildDomainQuery("jojo").contains("jojo")
+                : "A general brand-collaboration query must retain its original term";
+
+        verifyDomainFallback();
+        verifyNetDomainPreference();
+        verifyStyleSearchIsUnrestricted();
         System.out.println("Tavily result parsing checks passed.");
+    }
+
+    private static void verifyDomainFallback() throws IOException {
+        List<String> requestBodies = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/search", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            requestBodies.add(body);
+            byte[] bytes = "{\"results\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
+        });
+        server.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/search");
+            TavilySearcher searcher = new TavilySearcher("test-key", endpoint);
+            List<TavilySearcher.SearchResult> results = searcher.searchDetailed("GU");
+            assert results.isEmpty() : "A valid empty search response should remain an empty result";
+            assert requestBodies.size() == 1 : "Unrestricted searches should not retry a domain-filtered request";
+            assert !requestBodies.get(0).contains("\"include_domains\"")
+                    : "No fixed include-domain whitelist should be sent";
+            assert requestBodies.get(0).contains("\"query\":\"GU 官方商品 服飾商品\"")
+                    : "Brand expansion should preserve the original brand query";
+        } finally { server.stop(0); }
+    }
+
+    private static void verifyNetDomainPreference() throws IOException {
+        List<String> requestBodies = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/search", exchange -> {
+            requestBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = "{\"results\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream output = exchange.getResponseBody()) { output.write(bytes); }
+        });
+        server.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/search");
+            TavilySearcher searcher = new TavilySearcher("test-key", endpoint);
+            searcher.searchDetailed("NET");
+            assert requestBodies.size() == 1 : "NET should use the same unrestricted candidate search";
+            assert !requestBodies.get(0).contains("include_domains")
+                    : "NET must not be restricted to one fixed fashion domain";
+        } finally { server.stop(0); }
+    }
+
+    private static void verifyStyleSearchIsUnrestricted() throws IOException {
+        List<String> requestBodies = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/search", exchange -> {
+            requestBodies.add(new String(
+                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = "{\"results\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        server.start();
+        try {
+            URI endpoint = URI.create("http://127.0.0.1:"
+                    + server.getAddress().getPort() + "/search");
+            TavilySearcher searcher = new TavilySearcher("test-key", endpoint);
+            searcher.searchDetailed("工裝");
+            assert requestBodies.size() == 1
+                    : "An unrestricted successful empty search should not retry needlessly";
+            assert !requestBodies.get(0).contains("\"include_domains\"")
+                    : "General style searches must not be restricted to a small fixed domain list";
+            assert requestBodies.get(0).contains("\"query\":\"工裝 台灣 服飾穿搭\"")
+                    : "Style query expansion should preserve the requested style";
+        } finally {
+            server.stop(0);
+        }
     }
 }

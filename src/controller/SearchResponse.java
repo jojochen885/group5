@@ -1,41 +1,47 @@
 package controller;
 
+import model.Article;
 import tree.ClothingItem;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 public class SearchResponse {
-    public enum Status {
-        SUCCESS,
-        NO_RESULTS,
-        SERVICE_ERROR
-    }
-
     private final List<ClothingItem> results;
     private final List<String> relatedKeywords;
     private final boolean fromCache;
-    private final Status status;
-    private final String message;
+    private final List<Article> articles;
+    private final boolean successful;
+    private final String errorMessage;
 
     public SearchResponse(List<ClothingItem> results, List<String> relatedKeywords, boolean fromCache) {
-        this(results, relatedKeywords, fromCache,
-                results != null && !results.isEmpty() ? Status.SUCCESS : Status.NO_RESULTS, "");
+        this(results, relatedKeywords, Collections.emptyList(), fromCache, true, "");
     }
 
     public SearchResponse(
             List<ClothingItem> results,
             List<String> relatedKeywords,
+            List<Article> articles,
+            boolean fromCache) {
+        this(results, relatedKeywords, articles, fromCache, true, "");
+    }
+
+    public SearchResponse(
+            List<ClothingItem> results,
+            List<String> relatedKeywords,
+            List<Article> articles,
             boolean fromCache,
-            Status status,
-            String message) {
+            boolean successful,
+            String errorMessage) {
         this.results = Collections.unmodifiableList(new ArrayList<>(
                 results != null ? results : Collections.emptyList()));
         this.relatedKeywords = Collections.unmodifiableList(new ArrayList<>(
                 relatedKeywords != null ? relatedKeywords : Collections.emptyList()));
+        this.articles = Collections.unmodifiableList(new ArrayList<>(
+                articles != null ? articles : Collections.emptyList()));
         this.fromCache = fromCache;
-        this.status = status != null ? status : Status.NO_RESULTS;
-        this.message = message != null ? message : "";
+        this.successful = successful;
+        this.errorMessage = errorMessage != null ? errorMessage : "";
     }
 
     public List<ClothingItem> getResults() {
@@ -46,15 +52,21 @@ public class SearchResponse {
         return relatedKeywords;
     }
 
+    public List<Article> getArticles() {
+        return articles;
+    }
+
     public boolean isFromCache() {
         return fromCache;
     }
 
-    public Status getStatus() {
-        return status;
+    /** Whether the search service completed normally, even when it found zero results. */
+    public boolean isSuccessful() {
+        return successful;
     }
 
-    public String getMessage() {
-        return message;
+    /** Human-readable failure reason; empty when the search completed normally. */
+    public String getErrorMessage() {
+        return errorMessage;
     }
 }
