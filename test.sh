@@ -25,6 +25,9 @@ java -ea -cp bin controller.StyleSearchRelevanceTest
 java -ea -cp bin crawler.DemandwareVariationEndpointTest
 java -ea -cp bin crawler.FashionRelevanceTest
 java -ea -cp bin crawler.ProductEvidenceIsolationTest
+java -ea -cp bin crawler.FastRetailingCatalogTest
+java -ea -cp bin controller.FastRetailingSearchTest
+java -ea -cp bin web.WebServerTest
 
 if command -v xvfb-run >/dev/null 2>&1; then
   xvfb-run -a java -ea -cp bin BugFixTest

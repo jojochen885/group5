@@ -1,6 +1,7 @@
 package controller;
 
 import crawler.HTMLHandler;
+import crawler.FastRetailingCatalog;
 import crawler.ProductUrlPolicy;
 import crawler.ScrapeRouter;
 import crawler.SoNiceCatalog;
@@ -15,6 +16,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -414,6 +416,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
     for (TavilySearcher.SearchResult candidate : webResults) {
         if (candidate == null || !isHttpUrl(candidate.getUrl())
                 || ProductUrlPolicy.isDemandwareVariationEndpoint(candidate.getUrl())
+                || FastRetailingCatalog.isCategoryUrl(candidate.getUrl())
                 || (SoNiceCatalog.isSoNiceUrl(candidate.getUrl())
                         && SoNiceCatalog.categoryIdOf(candidate.getUrl()) > 0)) {
             continue;
@@ -426,6 +429,32 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         if (webResult == null || !isHttpUrl(webResult.getUrl())) {
             invalidUrlCount++;
             continue;
+        }
+        if (FastRetailingCatalog.isCategoryUrl(webResult.getUrl())) {
+            List<HTMLHandler.LinkExtractor.LinkInfo> catalogItems =
+                    scrapeRouter.expandHub(webResult.getUrl(),
+                            MAX_CANDIDATE_URLS_PER_CATEGORY,
+                            fastRetailingSearchTerms(keywords));
+            if (catalogItems != null && !catalogItems.isEmpty()) {
+                List<String> productUrls = new ArrayList<>();
+                for (HTMLHandler.LinkExtractor.LinkInfo item : catalogItems) {
+                    if (item != null) productUrls.add(item.url);
+                }
+                scrapeRouter.prefetchFastRetailingProductDetails(productUrls);
+
+                String categoryTitle = scrapeRouter.fastRetailingCategoryTitle(
+                        webResult.getUrl());
+                ClothingItem parentPage = addFastRetailingCategoryParent(
+                        webTree, webResult.getUrl(), categoryTitle, catalogItems, keywords);
+                for (HTMLHandler.LinkExtractor.LinkInfo item : catalogItems) {
+                    if (item == null || !isHttpUrl(item.url)) continue;
+                    ClothingItem product = addProduct(
+                            webTree, item.url, keywords, parentPage);
+                    if (product != null) productParsedCount++;
+                }
+                continue;
+            }
+            // If the catalog API is unavailable, continue through the generic page flow.
         }
         // So Nice category pages are JavaScript-rendered; expand them through the 91app GraphQL catalog.
         if (SoNiceCatalog.isSoNiceUrl(webResult.getUrl())
@@ -642,6 +671,87 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         ClothingItem page = new ClothingItem(pageTitle, url, false);
         page.setContent(pageContent);
         return tree.append(container, page) ? page : null;
+    }
+
+    private ClothingItem addFastRetailingCategoryParent(
+            ClothingTree tree,
+            String url,
+            String title,
+            List<HTMLHandler.LinkExtractor.LinkInfo> items,
+            List<Keyword> keywords) {
+        if (tree == null || items == null || items.isEmpty()) return null;
+        FastRetailingCatalog.Item firstItem = null;
+        for (HTMLHandler.LinkExtractor.LinkInfo link : items) {
+            if (link == null) continue;
+            firstItem = scrapeRouter.knownFastRetailingItem(link.url);
+            if (firstItem != null) break;
+        }
+        String itemText = firstItem == null ? "" : firstItem.getTitle() + " "
+                + String.join(" ", firstItem.getCategoryNames());
+
+        String gender = firstItem == null ? null : firstItem.getGender();
+        if ("Unisex".equalsIgnoreCase(gender)) gender = "中性款";
+        if (!isSupportedGender(gender)) {
+            gender = findKeyword(keywords, "性別");
+        }
+        if ("Unisex".equalsIgnoreCase(gender)) gender = "中性款";
+        if (!isSupportedGender(gender)) {
+            String categoryCode = FastRetailingCatalog.categoryCodeOf(url);
+            String normalizedCode = categoryCode == null
+                    ? "" : categoryCode.toLowerCase(Locale.ROOT);
+            gender = normalizedCode.contains("women") || normalizedCode.contains("ladies")
+                    ? "女裝" : normalizedCode.contains("men") ? "男裝" : "未知性別";
+        }
+
+        String requestedKind = null;
+        for (Keyword keyword : keywords) {
+            if (keyword != null && "種類".equals(keyword.getType())
+                    && itemText.contains(keyword.getName())) {
+                requestedKind = keyword.getName();
+                break;
+            }
+        }
+        String category = mapToCategory(requestedKind);
+        if (category == null && firstItem != null) {
+            List<String> categoryNames = firstItem.getCategoryNames();
+            for (int index = categoryNames.size() - 1; index >= 0; index--) {
+                category = mapToCategory(categoryNames.get(index));
+                if (category != null) break;
+            }
+        }
+        if (category == null) category = mapToCategory(findKeyword(keywords, "種類"));
+        if (category == null) category = "未分類";
+        String parentSubCategory = requestedKind != null
+                && category.equals(mapToCategory(requestedKind)) ? requestedKind : null;
+        ClothingItem container = findProductContainer(
+                tree, gender, category, parentSubCategory);
+        if (container == null) return null;
+
+        String parentTitle = title == null || title.isBlank()
+                ? scrapeRouter.fastRetailingCategoryTitle(url) : title;
+        ClothingItem parent = new ClothingItem(parentTitle, url, false);
+        if (!itemText.isBlank()) parent.setContent(itemText);
+        return tree.append(container, parent) ? parent : null;
+    }
+
+    private boolean isSupportedGender(String gender) {
+        return "女裝".equals(gender) || "男裝".equals(gender)
+                || "中性款".equals(gender) || "未知性別".equals(gender);
+    }
+
+    private List<String> fastRetailingSearchTerms(List<Keyword> keywords) {
+        List<String> terms = new ArrayList<>();
+        if (keywords == null) return terms;
+        for (Keyword keyword : keywords) {
+            if (keyword == null || keyword.getName() == null || keyword.getName().isBlank()) continue;
+            String type = keyword.getType();
+            if ("核心屬性".equals(type) || "通路".equals(type) || "品牌".equals(type)
+                    || "性別".equals(type) || "尺寸".equals(type)) {
+                continue;
+            }
+            terms.add(keyword.getName());
+        }
+        return terms;
     }
 
     private ClothingItem addProduct(
@@ -1375,6 +1485,7 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
 
     private SearchResponse copyResponse(SearchResponse response, boolean fromCache) {
         List<ClothingItem> copies = new ArrayList<>();
+        Map<ClothingItem, ClothingItem> parentPages = new IdentityHashMap<>();
         for (ClothingItem item : response.getResults()) {
             if (!isNavigableProductUrl(item.getUrl())
                     || (item.getProduct() != null
@@ -1395,6 +1506,13 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                 Keyword keywordCopy = new Keyword(keyword.getName(), keyword.getWeight());
                 keywordCopy.setCount(keyword.getCount());
                 copy.getKeywords().add(keywordCopy);
+            }
+            ClothingItem parentPage = item.getParent();
+            if (parentPage != null && !parentPage.isProduct()
+                    && parentPage.getUrl() != null && !parentPage.getUrl().isBlank()) {
+                ClothingItem parentCopy = parentPages.computeIfAbsent(parentPage,
+                        page -> new ClothingItem(page.getName(), page.getUrl(), false));
+                parentCopy.addChild(copy);
             }
             copies.add(copy);
         }
@@ -1417,7 +1535,61 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
         copy.setFemaleFashionEvidence(source.hasFemaleFashionEvidence());
         copy.setMatchedKeywords(source.getMatchedKeywords());
         copy.setEvidenceText(source.getEvidenceText());
+        copy.setSubpageGroups(source.getSubpageGroups());
         return copy;
+    }
+
+    public synchronized Article.SubpageGroup discoverFashionSubpages(
+            Article article, String rawQuery) {
+        if (article == null || article.getUrl() == null || article.getUrl().isBlank()) {
+            throw new IllegalArgumentException("A parent article URL is required.");
+        }
+        return discoverAndVerifySubpages(article, tokenize(rawQuery));
+    }
+
+    private Article.SubpageGroup discoverAndVerifySubpages(
+            Article article, List<Keyword> keywords) {
+        Map<String, String> candidatePages = new LinkedHashMap<>();
+        for (Article.SubpageGroup oldGroup : article.getSubpageGroups()) {
+            for (Article.Subpage child : oldGroup.getChildren()) {
+                candidatePages.putIfAbsent(child.getUrl(), child.getTitle());
+            }
+        }
+        HTMLHandler.FetchResult parentPage = htmlHandler.fetchPage(article.getUrl());
+        if (parentPage.isSuccess() && !parentPage.getHtml().isBlank()) {
+            String finalUrl = parentPage.getFinalUrl().isBlank()
+                    ? article.getUrl() : parentPage.getFinalUrl();
+            for (HTMLHandler.LinkExtractor.LinkInfo link
+                    : htmlHandler.extractFashionSubpageLinks(finalUrl, parentPage.getHtml())) {
+                candidatePages.putIfAbsent(link.url, link.text);
+            }
+        }
+
+        Set<String> failedPages = prefetchPages(new ArrayList<>(candidatePages.keySet()));
+        Article.SubpageGroup verifiedGroup =
+                new Article.SubpageGroup(article.getTitle(), article.getUrl());
+        List<Article.Subpage> verifiedSubpages = new ArrayList<>();
+        for (Map.Entry<String, String> candidate : candidatePages.entrySet()) {
+            if (failedPages.contains(candidate.getKey())) continue;
+            Article verifiedChild = htmlHandler.parseToArticle(
+                    candidate.getKey(), candidate.getValue(), "");
+            if (verifiedChild == null) continue;
+            List<Keyword> childKeywords = keywords.isEmpty()
+                    ? Collections.emptyList() : articleKeywordEvidence(verifiedChild, keywords);
+            double relevanceScore = childKeywords.stream()
+                    .mapToDouble(Keyword::getScore).sum();
+            if (childKeywords.isEmpty() || relevanceScore <= 0) continue;
+            Article.Subpage verifiedSubpage = new Article.Subpage(
+                    verifiedChild.getTitle(), verifiedChild.getUrl());
+            verifiedSubpage.setRelevanceScore(relevanceScore);
+            verifiedSubpages.add(verifiedSubpage);
+        }
+        verifiedSubpages.sort(
+                Comparator.comparingDouble(Article.Subpage::getRelevanceScore).reversed());
+        for (Article.Subpage verifiedSubpage : verifiedSubpages) {
+            verifiedGroup.addChild(verifiedSubpage);
+        }
+        return verifiedGroup;
     }
 
     private SearchResponse filterResponseBySearchConditions(
@@ -1908,14 +2080,11 @@ public synchronized SearchResponse searchFromWeb(String rawInput, int topK) {
                     && articleKindMatches(text, keywords)
                     && matchesColorFilters(candidate, keywords)) {
                 List<Keyword> evidenceKeywords = articleKeywordEvidence(candidate, keywords);
-                double totalWeight = keywords.stream().filter(k -> k != null)
-                        .mapToDouble(Keyword::getWeight).sum();
-                double matchedWeight = evidenceKeywords.stream()
-                        .mapToDouble(k -> k.getWeight() * Math.min(1.0, k.getCount())).sum();
                 // C rule: an item must match at least one actual user-supplied condition.
                 if (evidenceKeywords.isEmpty()) continue;
                 candidate.setMatchedKeywords(evidenceKeywords);
-                candidate.setRankingScore(totalWeight <= 0 ? 0 : 100.0 * matchedWeight / totalWeight);
+                candidate.setRankingScore(evidenceKeywords.stream()
+                        .mapToDouble(Keyword::getScore).sum());
                 matches.add(candidate);
             }
         }

@@ -14,6 +14,7 @@ public class Article {
     private double relevanceScore;
     private boolean femaleFashionEvidence;
     private final List<Keyword> matchedKeywords = new ArrayList<>();
+    private final List<SubpageGroup> subpageGroups = new ArrayList<>();
     private String evidenceText = "";
 
     public Article(String title, String url, String summary) {
@@ -56,10 +57,72 @@ public class Article {
             matchedKeywords.add(copy);
         }
     }
+    public List<SubpageGroup> getSubpageGroups() {
+        return Collections.unmodifiableList(subpageGroups);
+    }
+    public void setSubpageGroups(List<SubpageGroup> values) {
+        subpageGroups.clear();
+        if (values != null) {
+            for (SubpageGroup group : values) {
+                if (group != null) subpageGroups.add(new SubpageGroup(group));
+            }
+        }
+    }
+    public void addSubpageGroup(SubpageGroup group) {
+        if (group != null) subpageGroups.add(new SubpageGroup(group));
+    }
     public double getRankingScore() { return relevanceScore; }
     public void setRankingScore(double score) { setRelevanceScore(score); }
     public boolean hasFemaleFashionEvidence() { return femaleFashionEvidence; }
     public void setFemaleFashionEvidence(boolean femaleFashionEvidence) {
         this.femaleFashionEvidence = femaleFashionEvidence;
+    }
+
+    public static final class SubpageGroup {
+        private final String title;
+        private final String url;
+        private final List<Subpage> children = new ArrayList<>();
+
+        public SubpageGroup(String title, String url) {
+            this.title = title == null ? "" : title;
+            this.url = url == null ? "" : url;
+        }
+
+        private SubpageGroup(SubpageGroup source) {
+            this(source.title, source.url);
+            for (Subpage child : source.children) {
+                children.add(new Subpage(child));
+            }
+        }
+
+        public String getTitle() { return title; }
+        public String getUrl() { return url; }
+        public List<Subpage> getChildren() { return Collections.unmodifiableList(children); }
+        public void addChild(Subpage child) {
+            if (child != null) children.add(new Subpage(child));
+        }
+    }
+
+    public static final class Subpage {
+        private final String title;
+        private final String url;
+        private double relevanceScore;
+
+        public Subpage(String title, String url) {
+            this.title = title == null ? "" : title;
+            this.url = url == null ? "" : url;
+        }
+
+        private Subpage(Subpage source) {
+            this(source.title, source.url);
+            setRelevanceScore(source.relevanceScore);
+        }
+
+        public String getTitle() { return title; }
+        public String getUrl() { return url; }
+        public double getRelevanceScore() { return relevanceScore; }
+        public void setRelevanceScore(double score) {
+            relevanceScore = Double.isFinite(score) && score > 0 ? score : 0.0;
+        }
     }
 }

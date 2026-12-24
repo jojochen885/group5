@@ -4,11 +4,16 @@ import controller.SearchResponse;
 import crawler.HTMLHandler;
 import crawler.ScrapeRouter;
 import crawler.TavilySearcher;
+import model.Product;
+import model.Article;
+import tree.ClothingItem;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 
 public class SearchPipelineTest {
     private static final String SEARCH_URL = "https://example.com/search";
@@ -21,10 +26,68 @@ public class SearchPipelineTest {
         Path cacheFile = cacheDirectory.resolve("search_cache.txt");
         try {
             runPipelineChecks(new SearchCacheStore(cacheFile), cacheFile);
+            verifyParentPageCache(cacheDirectory.resolve("parent-page-cache.txt"));
+            verifyArticleSubpageCache(cacheDirectory.resolve("article-subpage-cache.txt"));
         } finally {
             Files.deleteIfExists(cacheFile);
+            Files.deleteIfExists(cacheDirectory.resolve("parent-page-cache.txt"));
+            Files.deleteIfExists(cacheDirectory.resolve("article-subpage-cache.txt"));
             Files.deleteIfExists(cacheDirectory);
         }
+    }
+
+    private static void verifyParentPageCache(Path cacheFile) {
+        ClothingItem parent = new ClothingItem(
+                "商品列表頁", "https://shop.example/collections/skirts", false);
+        Product product = new Product(
+                "https://shop.example/products/skirt-1", "女裝", "下身");
+        ClothingItem child = new ClothingItem("百褶裙", product.getUrl(), true);
+        child.setProduct(product);
+        parent.addChild(child);
+
+        Map<String, SearchResponse> entries = new LinkedHashMap<>();
+        entries.put("query", new SearchResponse(List.of(child), List.of(), false));
+        SearchCacheStore store = new SearchCacheStore(cacheFile);
+        store.save(entries);
+
+        ClothingItem restored = store.load().get("query").getResults().get(0);
+        assert restored.getParent() != null
+                : "Cached product results should retain their parent listing page";
+        assert "商品列表頁".equals(restored.getParent().getName())
+                && "https://shop.example/collections/skirts".equals(restored.getParent().getUrl())
+                : "Cached parent listing page details should be restored";
+        assert restored.getParent().getChildren().contains(restored)
+                : "Cached listing page should contain its restored child product";
+    }
+
+    private static void verifyArticleSubpageCache(Path cacheFile) {
+        Article article = new Article("牛仔褲穿搭", "https://fashion.example/article/jeans", "文章摘要");
+        Article.SubpageGroup group = new Article.SubpageGroup(
+                "穿搭", "https://fashion.example/category/outfits");
+        Article.Subpage relevant = new Article.Subpage(
+                "牛仔褲穿搭指南", "https://fashion.example/category/jeans");
+        relevant.setRelevanceScore(4.0);
+        Article.Subpage unrelated = new Article.Subpage(
+                "帽子搭配", "https://fashion.example/category/hats");
+        group.addChild(relevant);
+        group.addChild(unrelated);
+        article.addSubpageGroup(group);
+
+        Map<String, SearchResponse> entries = new LinkedHashMap<>();
+        entries.put("牛仔褲", new SearchResponse(
+                List.of(), List.of(), List.of(article), false));
+        SearchCacheStore store = new SearchCacheStore(cacheFile);
+        store.save(entries);
+
+        Article restored = store.load().get("牛仔褲").getArticles().get(0);
+        assert restored.getSubpageGroups().size() == 1
+                : "Cached article results should retain the parent navigation group";
+        Article.SubpageGroup restoredGroup = restored.getSubpageGroups().get(0);
+        assert restoredGroup.getChildren().size() == 2
+                : "Cached parent groups should retain unrelated subpages too";
+        assert restoredGroup.getChildren().get(0).getRelevanceScore() == 4.0
+                && restoredGroup.getChildren().get(1).getRelevanceScore() == 0.0
+                : "Cached subpages should preserve their raw query scores";
     }
 
     private static void runPipelineChecks(SearchCacheStore cacheStore, Path cacheFile) {
@@ -159,6 +222,26 @@ public class SearchPipelineTest {
                         + "<a href='/item/3'>three</a><a href='/p/4'>four</a>"
                         + "<a href='/product/5'>five</a>");
         assert productLinks.size() == 4 : "Only four product links should be returned: " + productLinks;
+
+        HTMLHandler navigationHandler = new HTMLHandler();
+        List<HTMLHandler.NavigationGroup> navigationGroups =
+                navigationHandler.extractNavigationGroups(SEARCH_URL,
+                        "<nav><ul><li><a href='/category/ootd/'>穿搭</a><ul>"
+                                + "<li><a href='/category/ootd/style/'>穿搭分類</a></li>"
+                                + "<li><a href='/category/ootd/shoes/'>鞋類</a></li>"
+                                + "</ul></li><li><a href='/tech/'>Tech</a><ul>"
+                                + "<li><a href='/tech/mobile/'>Mobile</a></li>"
+                                + "</ul></li></ul></nav>");
+        assert navigationGroups.size() == 2
+                : "Nested navigation groups should be extracted without flattening their hierarchy";
+        assert navigationGroups.get(0).children.size() == 2
+                : "A parent menu should retain all of its direct subpages";
+        assert navigationHandler.isFashionRelatedContent(
+                        navigationGroups.get(0).url, navigationGroups.get(0).title, "穿搭分類 鞋類")
+                : "Fashion section menus should be eligible for display";
+        assert !navigationHandler.isFashionRelatedContent(
+                        navigationGroups.get(1).url, navigationGroups.get(1).title, "Mobile")
+                : "Unrelated global menus should be excluded";
         System.out.println("Search pipeline checks passed.");
     }
 

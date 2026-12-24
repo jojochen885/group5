@@ -21,11 +21,12 @@ import java.awt.geom.RoundRectangle2D;
 import java.util.concurrent.ExecutionException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
  * 跨平台服飾智慧搜尋與排序引擎 - 日系奶茶極簡風 Java Swing 介面
- * 支援圓角卡片、漸層橫幅、搜尋引擎主視圖排版與關鍵字匹配進度條
+ * 支援圓角卡片、漸層橫幅與搜尋結果主視圖排版
  */
 public class MainFrame extends JFrame {
     private JTextField keywordField;
@@ -68,7 +69,7 @@ public class MainFrame extends JFrame {
     private static final Color BG_CARD = new Color(255, 253, 250);         // 柔白卡片底
     private static final Color GRADIENT_START = new Color(184, 145, 112);  // 焦糖奶茶漸層起點
     private static final Color GRADIENT_END = new Color(143, 108, 82);     // 深焙摩卡漸層終點
-    private static final Color ACCENT_CARAMEL = new Color(176, 128, 92);   // 主按鈕與進度條色
+    private static final Color ACCENT_CARAMEL = new Color(176, 128, 92);   // 主按鈕與分數強調色
     private static final Color ACCENT_HOVER = new Color(154, 108, 74);     // 按鈕懸停色
     private static final Color PILL_BG = new Color(243, 234, 223);         // 關鍵字標籤底色
     private static final Color PILL_TEXT = new Color(133, 92, 62);         // 關鍵字標籤字色
@@ -407,7 +408,8 @@ public class MainFrame extends JFrame {
         renderCategoryPanel(shoppingResultsPanel, null, shoppingProducts,
                 shopping == null || !shopping.isSuccessful(),
                 shopping == null ? "購物搜尋沒有回應。" : shopping.getErrorMessage(),
-                "目前沒有找到可用的服飾商品", "可以嘗試加入品牌、品類、顏色或材質等關鍵字。 ");
+                "目前沒有找到可用的服飾商品",
+                "目前沒有可展開的子網頁；只有成功解析出商品列表頁及其排名子商品時才會顯示。");
 
         // 切換為單欄卡片網格排版，依購物在前、穿搭在後的順序呈現。
         allResultsPanel.removeAll();
@@ -418,10 +420,7 @@ public class MainFrame extends JFrame {
             if (outfit == null || !outfit.isSuccessful()) warning.append("穿搭搜尋暫時失敗；");
             allResultsPanel.add(createNoticeCard(warning.toString(), true));
         }
-        int rank = 1;
-        double maxScore = shoppingProducts.isEmpty() || shoppingProducts.get(0).getSum() <= 0
-                ? 1.0 : shoppingProducts.get(0).getSum();
-        for (ClothingItem item : shoppingProducts) allResultsPanel.add(createProductCard(item, rank++, maxScore));
+        addRankedProductCards(allResultsPanel, shoppingProducts);
         int outfitRank = 1;
         for (Article article : outfitArticles) allResultsPanel.add(createArticleCard(article, outfitRank++));
         if (shoppingProducts.isEmpty() && outfitArticles.isEmpty()) {
@@ -860,10 +859,8 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
             for (Article article : articles) { panel.add(createArticleCard(article, articleRank++)); count++; }
         }
         if (products != null) {
-            double maxScore = products.isEmpty() || products.get(0).getSum() <= 0
-                    ? 1.0 : products.get(0).getSum();
-            int rank = 1;
-            for (ClothingItem item : products) { panel.add(createProductCard(item, rank++, maxScore)); count++; }
+            addRankedProductCards(panel, products);
+            count += products.size();
         }
         if (count == 0) {
             panel.add(createNoticeCard(failed && errorMessage != null && !errorMessage.isBlank()
@@ -968,9 +965,11 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         rankLabel.setFont(getCustomFont(Font.BOLD, 11));
         rankLabel.setForeground(Color.WHITE);
         rankBadge.add(rankLabel);
-        JLabel scoreLabel = new JLabel(String.format("加權總分 %.1f / 100", article.getRankingScore()));
+        double rawScore = article.getRankingScore();
+        JLabel scoreLabel = new JLabel(String.format("原始總分 %.1f", rawScore));
         scoreLabel.setFont(getCustomFont(Font.BOLD, 13));
         scoreLabel.setForeground(ACCENT_CARAMEL);
+        scoreLabel.setToolTipText("本次搜尋命中關鍵字的加權分數總和");
         topRow.add(rankBadge, BorderLayout.WEST);
         topRow.add(scoreLabel, BorderLayout.EAST);
 
@@ -999,43 +998,172 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         summaryLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         summaryLabel.setMinimumSize(new Dimension(0, 30));
         summaryLabel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
-        ScoreProgressBar progressBar = new ScoreProgressBar(
-                Math.max(0.0, Math.min(1.0, article.getRankingScore() / 100.0)));
-        progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
-        progressBar.setPreferredSize(new Dimension(200, 8));
         JPanel tags = createKeywordPills(article.getMatchedKeywords());
         middle.add(typeLabel);
         middle.add(Box.createVerticalStrut(3));
         middle.add(title);
         middle.add(Box.createVerticalStrut(6));
         middle.add(summaryLabel);
-        middle.add(Box.createVerticalStrut(8));
-        middle.add(progressBar);
-        middle.add(Box.createVerticalStrut(5));
+        middle.add(Box.createVerticalStrut(10));
         middle.add(tags);
-
-        JPanel bottom = new JPanel(new BorderLayout(8, 0));
-        bottom.setOpaque(false);
-        JLabel url = new JLabel(article.getUrl());
-        url.setMinimumSize(new Dimension(0, 18));
-        url.setFont(getCustomFont(Font.PLAIN, 11));
-        url.setForeground(new Color(120, 85, 58));
-        url.setToolTipText(article.getUrl());
-        RoundedButton openButton = new RoundedButton(
-                "前往網誌 →", PILL_BG, ACCENT_CARAMEL, PILL_TEXT, 14);
-        openButton.setFont(getCustomFont(Font.BOLD, 12));
-        openButton.setPreferredSize(new Dimension(112, 30));
-        openButton.addActionListener(e -> openBrowser(article.getUrl()));
-        bottom.add(url, BorderLayout.CENTER);
-        bottom.add(openButton, BorderLayout.EAST);
+        middle.add(Box.createVerticalStrut(10));
+        middle.add(createArticleSubpageGroup(article));
 
         card.add(topRow, BorderLayout.NORTH);
         card.add(middle, BorderLayout.CENTER);
-        card.add(bottom, BorderLayout.SOUTH);
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 260));
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
         return card;
+    }
+
+    private JPanel createArticleSubpageGroup(Article article) {
+        JPanel section = new JPanel(new BorderLayout(0, 6));
+        section.setOpaque(false);
+
+        JPanel actions = new JPanel(new BorderLayout(8, 0));
+        actions.setOpaque(false);
+        RoundedButton openParent = new RoundedButton(
+                "前往網站", PILL_BG, ACCENT_CARAMEL, PILL_TEXT, 14);
+        openParent.setFont(getCustomFont(Font.BOLD, 12));
+        openParent.setPreferredSize(new Dimension(112, 30));
+        openParent.setToolTipText("前往母網站");
+        openParent.addActionListener(e -> openBrowser(article.getUrl()));
+        actions.add(openParent, BorderLayout.WEST);
+
+        JPanel children = new JPanel();
+        children.setLayout(new BoxLayout(children, BoxLayout.Y_AXIS));
+        children.setOpaque(false);
+        children.setVisible(false);
+
+        RoundedButton toggle = new RoundedButton(
+                "查看子網頁", PILL_BG, new Color(229, 211, 193), PILL_TEXT, 12);
+        toggle.setFont(getCustomFont(Font.BOLD, 11));
+        toggle.setPreferredSize(new Dimension(132, 30));
+        toggle.setToolTipText("點擊後背景抓取並驗證此搜尋結果頁的穿搭子頁");
+        boolean[] loading = {false};
+        boolean[] loaded = {false};
+        toggle.addActionListener(e -> {
+            if (!loaded[0]) {
+                if (loading[0]) return;
+                loading[0] = true;
+                toggle.setEnabled(false);
+                toggle.setText("正在抓取子網頁…");
+                children.removeAll();
+                children.setVisible(false);
+                String query = keywordField == null ? "" : keywordField.getText();
+                new SwingWorker<Article.SubpageGroup, Void>() {
+                    @Override
+                    protected Article.SubpageGroup doInBackground() {
+                        return mediator.onSubpagesRequested(article, query);
+                    }
+
+                    @Override
+                    protected void done() {
+                        loading[0] = false;
+                        toggle.setEnabled(true);
+                        try {
+                            Article.SubpageGroup group = get();
+                            article.setSubpageGroups(java.util.Collections.singletonList(group));
+                            addArticleSubpageRows(children, group);
+                            loaded[0] = true;
+                            children.setVisible(true);
+                            toggle.setText("收合子網頁");
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            showSubpageMessage(children, "抓取遭到中斷，請重試。");
+                            children.setVisible(true);
+                            toggle.setText("重試子網頁 ▾");
+                        } catch (ExecutionException ex) {
+                            Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                            String message = cause.getMessage() == null
+                                    ? cause.getClass().getSimpleName() : cause.getMessage();
+                            showSubpageMessage(children, "抓取失敗：" + message);
+                            children.setVisible(true);
+                            toggle.setText("重試子網頁 ▾");
+                        }
+                        section.revalidate();
+                        section.repaint();
+                    }
+                }.execute();
+                return;
+            }
+            boolean expanded = !children.isVisible();
+            children.setVisible(expanded);
+            toggle.setText(expanded ? "收合子網頁" : "查看子網頁");
+            section.revalidate();
+            section.repaint();
+        });
+        actions.add(toggle, BorderLayout.EAST);
+        section.add(actions, BorderLayout.NORTH);
+        section.add(children, BorderLayout.CENTER);
+        section.setAlignmentX(Component.LEFT_ALIGNMENT);
+        section.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        return section;
+    }
+
+    private void addArticleSubpageRows(JPanel children, Article.SubpageGroup group) {
+        children.removeAll();
+        List<Article.Subpage> matchingChildren = new ArrayList<>();
+        for (Article.Subpage child : group.getChildren()) {
+            if (child.getRelevanceScore() > 0) matchingChildren.add(child);
+        }
+        matchingChildren.sort(
+                Comparator.comparingDouble(Article.Subpage::getRelevanceScore).reversed());
+        if (matchingChildren.isEmpty()) {
+            showSubpageMessage(children,
+                    "未找到命中搜尋條件的穿搭子網頁；網站拒絕存取或逾時時也可能出現此訊息。");
+            return;
+        }
+        for (Article.Subpage child : matchingChildren) {
+            JPanel row = new JPanel(new BorderLayout(8, 0));
+            row.setOpaque(false);
+            row.setBorder(new EmptyBorder(4, 10, 4, 0));
+            JPanel details = new JPanel();
+            details.setLayout(new BoxLayout(details, BoxLayout.Y_AXIS));
+            details.setOpaque(false);
+            JLabel childTitle = new JLabel(child.getTitle());
+            childTitle.setFont(getCustomFont(Font.PLAIN, 12));
+            childTitle.setForeground(TEXT_SECONDARY);
+            childTitle.setToolTipText(child.getUrl());
+            JLabel childUrl = new JLabel(child.getUrl());
+            childUrl.setFont(getCustomFont(Font.PLAIN, 11));
+            childUrl.setForeground(new Color(120, 85, 58));
+            childUrl.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            childUrl.setToolTipText("前往子網頁：" + child.getUrl());
+            childUrl.addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseClicked(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) openBrowser(child.getUrl());
+                }
+            });
+            details.add(childTitle);
+            details.add(childUrl);
+            JLabel score = new JLabel(
+                    String.format("原始總分 %.1f", child.getRelevanceScore()));
+            score.setFont(getCustomFont(Font.PLAIN, 11));
+            score.setForeground(ACCENT_CARAMEL);
+            RoundedButton open = new RoundedButton(
+                    "前往子頁 ↗", PILL_BG, new Color(229, 211, 193), PILL_TEXT, 12);
+            open.setFont(getCustomFont(Font.BOLD, 11));
+            open.setPreferredSize(new Dimension(112, 26));
+            open.addActionListener(e -> openBrowser(child.getUrl()));
+            JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+            actions.setOpaque(false);
+            actions.add(score);
+            actions.add(open);
+            row.add(details, BorderLayout.CENTER);
+            row.add(actions, BorderLayout.EAST);
+            children.add(row);
+        }
+    }
+
+    private void showSubpageMessage(JPanel children, String message) {
+        children.removeAll();
+        JLabel status = new JLabel(message);
+        status.setFont(getCustomFont(Font.PLAIN, 12));
+        status.setForeground(TEXT_SECONDARY);
+        status.setBorder(new EmptyBorder(6, 10, 6, 0));
+        children.add(status);
     }
 
     /** 建立單行圓角關鍵字標籤，恢復原本的底色、外框與膠囊視覺。 */
@@ -1054,7 +1182,7 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
 
         StringBuilder allEvidence = new StringBuilder();
         for (Keyword keyword : sorted) {
-            double score = keyword.getWeight() * Math.min(1.0, keyword.getCount());
+            double score = keyword.getScore();
             String labelText = "#" + keyword.getName() + " +" + String.format("%.1f", score);
             if (allEvidence.length() > 0) allEvidence.append("、");
             allEvidence.append(labelText);
@@ -1073,18 +1201,85 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         return pills;
     }
 
-    private double normalizedProductScore(ClothingItem item) {
-        if (item == null || item.getKeywords() == null) return 0;
-        double totalWeight = 0, matchedWeight = 0;
-        for (Keyword keyword : item.getKeywords()) {
-            if (keyword == null) continue;
-            totalWeight += keyword.getWeight();
-            if (keyword.getCount() > 0) matchedWeight += keyword.getWeight();
+    private void addRankedProductCards(JPanel panel, List<ClothingItem> products) {
+        List<ClothingItem> renderedParents = new ArrayList<>();
+        for (int i = 0; i < products.size(); i++) {
+            ClothingItem item = products.get(i);
+            ClothingItem parent = item == null ? null : item.getParent();
+            if (parent == null || parent.isProduct()
+                    || parent.getUrl() == null || parent.getUrl().isBlank()) {
+                panel.add(createProductCard(item, i + 1));
+                continue;
+            }
+            if (renderedParents.contains(parent)) continue;
+
+            List<ClothingItem> children = new ArrayList<>();
+            List<Integer> ranks = new ArrayList<>();
+            for (int childIndex = 0; childIndex < products.size(); childIndex++) {
+                ClothingItem candidate = products.get(childIndex);
+                if (candidate != null && candidate.getParent() == parent) {
+                    children.add(candidate);
+                    ranks.add(childIndex + 1);
+                }
+            }
+            panel.add(createParentPageCard(parent, children, ranks));
+            renderedParents.add(parent);
         }
-        return totalWeight <= 0 ? 0 : 100.0 * matchedWeight / totalWeight;
     }
 
-    private JPanel createProductCard(ClothingItem item, int rank, double maxScore) {
+    private JPanel createParentPageCard(
+            ClothingItem parent, List<ClothingItem> children, List<Integer> ranks) {
+        RoundedPanel group = new RoundedPanel(18, BG_CARD, BORDER_SOFT);
+        group.setLayout(new BorderLayout(0, 8));
+        group.setBorder(new EmptyBorder(14, 16, 14, 16));
+
+        JPanel heading = new JPanel(new BorderLayout(12, 0));
+        heading.setOpaque(false);
+        JPanel pageInfo = new JPanel();
+        pageInfo.setLayout(new BoxLayout(pageInfo, BoxLayout.Y_AXIS));
+        pageInfo.setOpaque(false);
+        JLabel pageName = new JLabel("母網頁｜" + parent.getName());
+        pageName.setFont(getCustomFont(Font.BOLD, 15));
+        pageName.setForeground(TEXT_PRIMARY);
+        pageInfo.add(pageName);
+        JLabel pageUrl = new JLabel(parent.getUrl());
+        pageUrl.setFont(getCustomFont(Font.PLAIN, 11));
+        pageUrl.setForeground(TEXT_SECONDARY);
+        pageUrl.setToolTipText(parent.getUrl());
+        pageInfo.add(pageUrl);
+        heading.add(pageInfo, BorderLayout.CENTER);
+
+        JPanel childrenPanel = new JPanel();
+        childrenPanel.setLayout(new BoxLayout(childrenPanel, BoxLayout.Y_AXIS));
+        childrenPanel.setOpaque(false);
+        for (int i = 0; i < children.size(); i++) {
+            childrenPanel.add(createProductCard(children.get(i), ranks.get(i)));
+        }
+        childrenPanel.setVisible(false);
+
+        RoundedButton toggle = new RoundedButton(
+                "查看子網頁（" + children.size() + "） ▾",
+                PILL_BG, new Color(229, 211, 193), PILL_TEXT, 12);
+        toggle.setFont(getCustomFont(Font.BOLD, 12));
+        toggle.setToolTipText("展開此列表頁中列入搜尋排名的商品頁");
+        toggle.addActionListener(e -> {
+            boolean expanded = !childrenPanel.isVisible();
+            childrenPanel.setVisible(expanded);
+            toggle.setText(expanded ? "收合子網頁 ▴"
+                    : "查看子網頁（" + children.size() + "） ▾");
+            group.revalidate();
+            group.repaint();
+        });
+        heading.add(toggle, BorderLayout.EAST);
+
+        group.add(heading, BorderLayout.NORTH);
+        group.add(childrenPanel, BorderLayout.CENTER);
+        group.setAlignmentX(Component.LEFT_ALIGNMENT);
+        group.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        return group;
+    }
+
+    private JPanel createProductCard(ClothingItem item, int rank) {
         RoundedPanel card = new RoundedPanel(18, BG_CARD, BORDER_SOFT);
         card.setLayout(new BorderLayout(0, 10));
         card.setBorder(new EmptyBorder(16, 18, 16, 18));
@@ -1102,10 +1297,10 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         rankLabel.setForeground(Color.WHITE);
         rankBadge.add(rankLabel);
 
-        double normalizedScore = normalizedProductScore(item);
-        JLabel scoreLabel = new JLabel(String.format("加權總分 %.1f / 100", normalizedScore));
+        JLabel scoreLabel = new JLabel(String.format("原始總分 %.1f", item.getSum()));
         scoreLabel.setFont(getCustomFont(Font.BOLD, 13));
         scoreLabel.setForeground(ACCENT_CARAMEL);
+        scoreLabel.setToolTipText("本次搜尋命中關鍵字的加權分數總和");
 
         topRow.add(rankBadge, BorderLayout.WEST);
         JPanel topActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -1120,7 +1315,7 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         topActions.add(addToOutfitButton);
         topRow.add(topActions, BorderLayout.EAST);
 
-        // 卡片中段：商品標題 + 屬性資訊 + 視覺化匹配進度條 + 命中關鍵字膠囊
+        // 卡片中段：商品標題、屬性資訊與命中關鍵字膠囊
         JPanel middleBox = new JPanel();
         middleBox.setLayout(new BoxLayout(middleBox, BoxLayout.Y_AXIS));
         middleBox.setOpaque(false);
@@ -1139,13 +1334,6 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         metaLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         metaLabel.setMinimumSize(new Dimension(0, 22));
 
-        // 視覺化匹配進度條（相對於最高分商品的適配比例）
-        double ratio = Math.max(0.0, Math.min(1.0, normalizedScore / 100.0));
-        ScoreProgressBar progressBar = new ScoreProgressBar(ratio);
-        progressBar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        progressBar.setMaximumSize(new Dimension(Integer.MAX_VALUE, 8));
-        progressBar.setPreferredSize(new Dimension(200, 8));
-
         // 只顯示商品自身欄位／描述中有證據的關鍵字；單行顯示，依權重由高至低。
         JPanel tagsLine = createKeywordPills(item.getKeywords());
 
@@ -1153,7 +1341,7 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         middleBox.add(metaLabel);
         JPanel colorLinks = createColorVariantLinks(item.getProduct());
         if (colorLinks != null) middleBox.add(colorLinks);
-        middleBox.add(progressBar);
+        middleBox.add(Box.createVerticalStrut(6));
         middleBox.add(tagsLine);
 
         // 卡片底部：網址預覽 + 圓角「前往商品頁」按鈕
@@ -1403,33 +1591,4 @@ private void loadOutfitPreviewImage(String imageUrl, JLabel imageLabel) {
         }
     }
 
-    private static class ScoreProgressBar extends JComponent {
-        private final double ratio;
-
-        public ScoreProgressBar(double ratio) {
-            this.ratio = ratio;
-            setOpaque(false);
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            int w = getWidth();
-            int h = getHeight();
-
-            // 軌道底色
-            g2.setColor(new Color(238, 229, 218));
-            g2.fill(new RoundRectangle2D.Double(0, 0, w, h, h, h));
-
-            // 漸層進度填充
-            int fillW = (int) Math.round(w * ratio);
-            if (fillW > 0) {
-                GradientPaint gp = new GradientPaint(0, 0, GRADIENT_START, fillW, 0, GRADIENT_END);
-                g2.setPaint(gp);
-                g2.fill(new RoundRectangle2D.Double(0, 0, fillW, h, h, h));
-            }
-            g2.dispose();
-        }
-    }
 }

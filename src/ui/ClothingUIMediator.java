@@ -1,6 +1,8 @@
 package ui;
 
 import controller.CategorySearchResponse;
+import controller.ClothingFacade;
+import model.Article;
 
 /**
  * 組員 E 負責
@@ -20,5 +22,9 @@ public class ClothingUIMediator {
 
     public CategorySearchResponse onSearchAction() {
         return ViewController.getInstance().handleSearchRequest(buildSearchQuery());
+    }
+
+    public Article.SubpageGroup onSubpagesRequested(Article article, String rawQuery) {
+        return ClothingFacade.getInstance().discoverFashionSubpages(article, rawQuery);
     }
 }

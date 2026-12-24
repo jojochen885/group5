@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf7f2">
+  <title>WEAR FINDER｜服飾穿搭智慧搜尋</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <a class="brand" href="/" aria-label="WEAR FINDER 首頁">
+        <span class="brand-kicker">CURATED FASHION SEARCH ENGINE</span>
+        <span class="brand-title">WEAR FINDER</span>
+        <span class="brand-subtitle">服飾穿搭智慧選品</span>
+      </a>
+      <p class="hero-description">每日穿搭靈感檢索，為你挑出最契合風格的質感衣著。</p>
+      <form id="search-form" class="search-form">
+        <label class="visually-hidden" for="query">搜尋服飾與穿搭</label>
+        <input id="query" name="query" maxlength="200"
+               placeholder="試試「日系 寬褲」、「白色 長裙」或品牌名稱" autocomplete="off">
+        <button id="search-button" class="button button-primary" type="submit">搜尋</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <section class="quick-search" aria-label="快速搜尋">
+      <span class="section-eyebrow">快速探索</span>
+      <div class="quick-chips">
+        <button class="chip quick-chip" type="button">日系</button>
+        <button class="chip quick-chip" type="button">韓系</button>
+        <button class="chip quick-chip" type="button">簡約</button>
+        <button class="chip quick-chip" type="button">穿搭</button>
+        <button class="chip quick-chip" type="button">網購</button>
+      </div>
+    </section>
+
+    <section class="results-section" aria-live="polite">
+      <div class="results-heading">
+        <div>
+          <h1>探索服飾靈感</h1>
+          <p id="status" class="status">輸入關鍵字，開始尋找穿搭靈感與可購買服飾。</p>
+        </div>
+        <span id="loading-indicator" class="loading-indicator" hidden>
+          <span class="spinner" aria-hidden="true"></span>搜尋中
+        </span>
+      </div>
+
+      <div id="related-keywords" class="related-keywords" hidden>
+        <span class="related-title">相關推薦</span>
+        <span class="related-hint">點選關鍵字加入搜尋條件</span>
+        <div id="related-list" class="related-list"></div>
+      </div>
+
+      <nav class="tabs" aria-label="搜尋結果分類">
+        <button class="tab is-active" type="button" data-tab="all">全部 <span id="count-all">0</span></button>
+        <button class="tab" type="button" data-tab="shopping">服飾購買 <span id="count-shopping">0</span></button>
+        <button class="tab" type="button" data-tab="outfit">穿搭靈感 <span id="count-outfit">0</span></button>
+      </nav>
+
+      <div id="results" class="results-list">
+        <article class="welcome-card">
+          <span class="welcome-mark" aria-hidden="true">W</span>
+          <h2>找到你的下一套日常穿搭</h2>
+          <p>搜尋商品、品牌或風格，瀏覽購物結果與穿搭文章。</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>WEAR FINDER</span>
+    <span>搜尋結果由公開網頁資料整理，商品資訊以原網站為準。</span>
+  </footer>
+</body>
+</html>

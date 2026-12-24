@@ -22,6 +22,8 @@ public class SearchCacheStore {
     private static final String HEADER_V3 = "WEAR-FINDER-CACHE\t3";
     private static final String HEADER_V4 = "WEAR-FINDER-CACHE\t4";
     private static final String HEADER_V5 = "WEAR-FINDER-CACHE\t5";
+    private static final String HEADER_V6 = "WEAR-FINDER-CACHE\t6";
+    private static final String HEADER_V7 = "WEAR-FINDER-CACHE\t7";
     private static final char LIST_SEPARATOR = '\u001f';
 
     private final Path file;
@@ -45,15 +47,26 @@ public class SearchCacheStore {
                     || (!HEADER_V1.equals(lines.get(0))
                             && !HEADER_V2.equals(lines.get(0))
                             && !HEADER_V3.equals(lines.get(0))
-                            && !HEADER_V4.equals(lines.get(0)) && !HEADER_V5.equals(lines.get(0)))) {
+                            && !HEADER_V4.equals(lines.get(0)) && !HEADER_V5.equals(lines.get(0))
+                            && !HEADER_V6.equals(lines.get(0)) && !HEADER_V7.equals(lines.get(0)))) {
                 System.err.println("[SearchCacheStore] Unsupported or empty cache file: " + file);
                 return cache;
             }
             boolean hasProductEvidence = !HEADER_V1.equals(lines.get(0));
-            boolean hasArticleGenderEvidence = HEADER_V3.equals(lines.get(0)) || HEADER_V4.equals(lines.get(0)) || HEADER_V5.equals(lines.get(0));
-            boolean hasProductVariants = HEADER_V4.equals(lines.get(0)) || HEADER_V5.equals(lines.get(0));
-            boolean hasArticleEvidenceText = HEADER_V5.equals(lines.get(0));
-            parseLines(lines, cache, hasProductEvidence, hasArticleGenderEvidence, hasProductVariants, hasArticleEvidenceText);
+            boolean hasArticleGenderEvidence = HEADER_V3.equals(lines.get(0))
+                    || HEADER_V4.equals(lines.get(0)) || HEADER_V5.equals(lines.get(0))
+                    || HEADER_V6.equals(lines.get(0)) || HEADER_V7.equals(lines.get(0));
+            boolean hasProductVariants = HEADER_V4.equals(lines.get(0))
+                    || HEADER_V5.equals(lines.get(0)) || HEADER_V6.equals(lines.get(0))
+                    || HEADER_V7.equals(lines.get(0));
+            boolean hasArticleEvidenceText = HEADER_V5.equals(lines.get(0))
+                    || HEADER_V6.equals(lines.get(0)) || HEADER_V7.equals(lines.get(0));
+            boolean hasParentPages = HEADER_V6.equals(lines.get(0))
+                    || HEADER_V7.equals(lines.get(0));
+            boolean hasArticleSubpages = HEADER_V7.equals(lines.get(0));
+            parseLines(lines, cache, hasProductEvidence, hasArticleGenderEvidence,
+                    hasProductVariants, hasArticleEvidenceText, hasParentPages,
+                    hasArticleSubpages);
         } catch (IOException | IllegalArgumentException | IllegalStateException e) {
             System.err.println("[SearchCacheStore] Could not load cache " + file + ": " + e.getMessage());
             cache.clear();
@@ -67,11 +80,14 @@ public class SearchCacheStore {
             boolean hasProductEvidence,
             boolean hasArticleGenderEvidence,
             boolean hasProductVariants,
-            boolean hasArticleEvidenceText) {
+            boolean hasArticleEvidenceText,
+            boolean hasParentPages,
+            boolean hasArticleSubpages) {
         String key = null;
         List<String> relatedKeywords = null;
         List<ClothingItem> results = null;
         List<Article> articles = null;
+        Map<String, ClothingItem> parentPages = null;
         ClothingItem currentItem = null;
         Product currentProduct = null;
 
@@ -87,6 +103,7 @@ public class SearchCacheStore {
                     relatedKeywords = new ArrayList<>();
                     results = new ArrayList<>();
                     articles = new ArrayList<>();
+                    parentPages = new LinkedHashMap<>();
                     break;
                 case "R":
                     requireEntry(key, relatedKeywords, lineNumber);
@@ -105,6 +122,37 @@ public class SearchCacheStore {
                     }
                     if (hasArticleEvidenceText) article.setEvidenceText(decode(fields[8]));
                     articles.add(article);
+                    break;
+                case "G":
+                    requireEntry(key, articles, lineNumber);
+                    requireFieldCount(fields, 5);
+                    if (!hasArticleSubpages) throw invalidRecord(lineNumber);
+                    int articleIndex = Integer.parseInt(fields[1]);
+                    int groupIndex = Integer.parseInt(fields[2]);
+                    if (articleIndex < 0 || articleIndex >= articles.size()
+                            || groupIndex != articles.get(articleIndex).getSubpageGroups().size()) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    Article.SubpageGroup group = new Article.SubpageGroup(
+                            decode(fields[3]), decode(fields[4]));
+                    articles.get(articleIndex).addSubpageGroup(group);
+                    break;
+                case "L":
+                    requireEntry(key, articles, lineNumber);
+                    requireFieldCount(fields, 6);
+                    if (!hasArticleSubpages) throw invalidRecord(lineNumber);
+                    int childArticleIndex = Integer.parseInt(fields[1]);
+                    int childGroupIndex = Integer.parseInt(fields[2]);
+                    if (childArticleIndex < 0 || childArticleIndex >= articles.size()
+                            || childGroupIndex < 0 || childGroupIndex
+                                    >= articles.get(childArticleIndex).getSubpageGroups().size()) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    Article.Subpage child = new Article.Subpage(
+                            decode(fields[3]), decode(fields[4]));
+                    child.setRelevanceScore(parseDouble(fields[5]));
+                    articles.get(childArticleIndex).getSubpageGroups()
+                            .get(childGroupIndex).addChild(child);
                     break;
                 case "I":
                     requireEntry(key, results, lineNumber);
@@ -141,6 +189,18 @@ public class SearchCacheStore {
                     if (hasProductVariants) currentProduct.setRetrievalOrder(Integer.parseInt(fields[16]));
                     currentItem.setProduct(currentProduct);
                     break;
+                case "P":
+                    requireFieldCount(fields, 3);
+                    if (!hasParentPages || currentItem == null) {
+                        throw invalidRecord(lineNumber);
+                    }
+                    String parentName = decode(fields[1]);
+                    String parentUrl = decode(fields[2]);
+                    String parentKey = parentUrl.isBlank() ? parentName : parentUrl;
+                    ClothingItem parentPage = parentPages.computeIfAbsent(parentKey,
+                            ignored -> new ClothingItem(parentName, parentUrl, false));
+                    parentPage.addChild(currentItem);
+                    break;
                 case "V":
                     requireFieldCount(fields, 3);
                     if (currentProduct == null) throw invalidRecord(lineNumber);
@@ -175,6 +235,7 @@ public class SearchCacheStore {
                     relatedKeywords = null;
                     results = null;
                     articles = null;
+                    parentPages = null;
                     break;
                 default:
                     throw invalidRecord(lineNumber);
@@ -220,7 +281,7 @@ public class SearchCacheStore {
             Files.createDirectories(directory);
             temporaryFile = Files.createTempFile(directory, "search-cache-", ".tmp");
             List<String> lines = new ArrayList<>();
-            lines.add(HEADER_V5);
+            lines.add(HEADER_V7);
             for (Map.Entry<String, SearchResponse> entry : cache.entrySet()) {
                 appendResponse(lines, entry.getKey(), entry.getValue());
             }
@@ -252,15 +313,31 @@ public class SearchCacheStore {
         for (String relatedKeyword : response.getRelatedKeywords()) {
             lines.add("R\t" + encode(relatedKeyword));
         }
-        for (Article article : response.getArticles()) {
+        for (int articleIndex = 0; articleIndex < response.getArticles().size(); articleIndex++) {
+            Article article = response.getArticles().get(articleIndex);
             lines.add("A\t" + encode(article.getTitle()) + "\t" + encode(article.getUrl()) + "\t"
                     + encode(article.getSummary()) + "\t" + encode(article.getSource()) + "\t"
                     + encode(article.getImageUrl()) + "\t" + encode(article.getRelatedType()) + "\t"
                     + article.hasFemaleFashionEvidence() + "\t" + encode(article.getEvidenceText()));
+            for (int groupIndex = 0; groupIndex < article.getSubpageGroups().size(); groupIndex++) {
+                Article.SubpageGroup group = article.getSubpageGroups().get(groupIndex);
+                lines.add("G\t" + articleIndex + "\t" + groupIndex + "\t"
+                        + encode(group.getTitle()) + "\t" + encode(group.getUrl()));
+                for (Article.Subpage child : group.getChildren()) {
+                    lines.add("L\t" + articleIndex + "\t" + groupIndex + "\t"
+                            + encode(child.getTitle()) + "\t" + encode(child.getUrl()) + "\t"
+                            + child.getRelevanceScore());
+                }
+            }
         }
         for (ClothingItem item : response.getResults()) {
             lines.add("I\t" + encode(item.getName()) + "\t" + encode(item.getUrl()) + "\t"
                     + item.getSum() + "\t" + item.getSelfScore() + "\t" + encode(item.getContent()));
+            ClothingItem parentPage = item.getParent();
+            if (parentPage != null && !parentPage.isProduct()
+                    && parentPage.getUrl() != null && !parentPage.getUrl().isBlank()) {
+                lines.add("P\t" + encode(parentPage.getName()) + "\t" + encode(parentPage.getUrl()));
+            }
             appendProduct(lines, item.getProduct());
             for (Keyword keyword : item.getKeywords()) {
                 lines.add("K\t" + encode(keyword.getName()) + "\t" + keyword.getWeight()

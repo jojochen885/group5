@@ -24,6 +24,8 @@ public class ProductEvidenceIsolationTest {
     private static final String HOME_URL = "https://brand.example/";
     private static final String ARTICLE_URL =
             "https://media.example/article/workwear-outfits";
+    private static final String ARTICLE_WITHOUT_SUBPAGES_URL =
+            "https://media.example/article/workwear-basics";
 
     public static void main(String[] args) throws IOException {
         Path temporaryDirectory = Files.createTempDirectory("product-evidence-test");
@@ -34,6 +36,7 @@ public class ProductEvidenceIsolationTest {
             verifyPageTypesAndCategoryResults();
             verifyReviewListingIsNotAProduct();
             verifyMissingDescriptionStaysEmpty();
+            verifyArticleRankingScoreIsRaw(temporaryDirectory.resolve("article-raw-cache.txt"));
             verifyLegacyCacheEvidenceIsRejected(temporaryDirectory);
             System.out.println("Product evidence isolation checks passed.");
         } finally {
@@ -193,6 +196,105 @@ public class ProductEvidenceIsolationTest {
                 : "Missing product-specific description must stay empty instead of using page-wide text";
     }
 
+    private static void verifyArticleRankingScoreIsRaw(Path cacheFile) {
+        FixtureHTMLHandler html = new FixtureHTMLHandler();
+        html.pages.put(ARTICLE_URL,
+                "<html><head><title>工裝穿搭指南</title></head><body><nav><ul>"
+                        + "<li><a href='/category/outfits'>穿搭</a><ul>"
+                        + "<li><a href='/category/workwear'>工裝穿搭</a></li>"
+                        + "<li><a href='/category/shoes'>鞋類</a></li>"
+                        + "<li><a href='/category/events'>網站活動</a></li>"
+                        + "</ul></li><li><a href='/tech'>Tech</a><ul>"
+                        + "<li><a href='/tech/mobile'>Mobile</a></li>"
+                        + "</ul></li></ul></nav>"
+                        + "<article><h1>工裝穿搭指南</h1><p>"
+                        + "工裝外套搭配褲裝的穿搭建議。</p>"
+                        + "<a href='/article/workwear-details'>更多工裝穿搭</a>"
+                        + "<a href='/search/new/工裝'>工裝搜尋</a>"
+                        + "<a href='/redirect/workwear'>穿搭導向</a>"
+                        + "<div class='related-posts'><a href='/article/unrelated'>推薦閱讀</a></div>"
+                        + "</article></body></html>");
+        html.pages.put("https://media.example/category/workwear",
+                "<html><head><title>工裝穿搭分類</title></head><body>"
+                        + "<h1>工裝穿搭</h1><p>工裝外套與褲裝搭配，分享服飾穿搭靈感。</p>"
+                        + "</body></html>");
+        html.pages.put("https://media.example/category/shoes",
+                "<html><head><title>鞋子穿搭專區</title></head><body>"
+                        + "<h1>鞋子穿搭</h1><p>鞋子搭配與服飾穿搭分享。</p>"
+                        + "</body></html>");
+        html.pages.put("https://media.example/category/events",
+                "<html><head><title>網站活動</title></head><body>"
+                        + "<h1>會員活動</h1><p>會員活動與最新公告。</p>"
+                        + "</body></html>");
+        html.pages.put("https://media.example/article/workwear-details",
+                "<html><head><title>工裝服飾搭配指南</title></head><body>"
+                        + "<article><h1>工裝服飾搭配指南</h1>"
+                        + "<p>工裝外套與褲子的穿搭分享。</p></article></body></html>");
+        html.pages.put(ARTICLE_WITHOUT_SUBPAGES_URL,
+                "<html><head><title>工裝穿搭基礎</title></head><body>"
+                        + "<article><h1>工裝穿搭基礎</h1>"
+                        + "<p>工裝外套與褲子的穿搭分享。</p></article></body></html>");
+        TavilySearcher searcher = new TavilySearcher("") {
+            @Override
+            public List<SearchResult> searchDetailed(String rawQuery) {
+                return List.of(new SearchResult("工裝穿搭指南", ARTICLE_URL, "工裝穿搭建議"));
+            }
+        };
+        ClothingManager manager = new ClothingManager(
+                html, searcher, new SearchCacheStore(cacheFile));
+
+        SearchResponse response = manager.searchFromWeb("工裝", 10);
+        assert !response.getArticles().isEmpty() : "Expected a relevant outfit article";
+        Article article = response.getArticles().get(0);
+        assert !article.getSummary().contains("Mobile")
+                : "Global navigation text must not leak into article summaries";
+        double keywordTotal = article.getMatchedKeywords().stream()
+                .mapToDouble(Keyword::getScore).sum();
+        assert Math.abs(article.getRankingScore() - keywordTotal) < 0.0001
+                : "Article ranking score should be the raw weighted keyword total";
+        assert article.getRankingScore() < 100
+                : "Raw article score must not be converted to a 0-100 percentage";
+        assert article.getSubpageGroups().isEmpty()
+                : "The main search must not fetch or attach subpages";
+        Article.SubpageGroup fetchedGroup = manager.discoverFashionSubpages(article, "工裝");
+        List<Article.Subpage> children = fetchedGroup.getChildren();
+        assert children.size() == 2
+                : "Only fashion subpages that match the search should be included";
+        assert children.stream().anyMatch(child ->
+                        "工裝穿搭分類".equals(child.getTitle())
+                                && "https://media.example/category/workwear".equals(child.getUrl()))
+                : "Subpage titles and links should come from successfully crawled pages";
+        assert children.stream().allMatch(child -> child.getRelevanceScore() > 0)
+                : "Unmatched subpages should be omitted";
+        assert children.get(0).getRelevanceScore() >= children.get(1).getRelevanceScore()
+                : "Subpages should be ordered by descending raw score";
+        assert children.stream().noneMatch(child -> child.getUrl().endsWith("/events")
+                        || child.getUrl().endsWith("/shoes")
+                        || child.getUrl().endsWith("/unrelated")
+                        || child.getUrl().contains("/search/")
+                        || child.getUrl().contains("/redirect/")
+                        || child.getUrl().endsWith("/tech/mobile"))
+                : "Unrelated menus and recommendation modules must not be listed";
+
+        TavilySearcher noSubpageSearcher = new TavilySearcher("") {
+            @Override
+            public List<SearchResult> searchDetailed(String rawQuery) {
+                return List.of(new SearchResult(
+                        "工裝穿搭基礎", ARTICLE_WITHOUT_SUBPAGES_URL, "工裝穿搭分享"));
+            }
+        };
+        ClothingManager noSubpageManager = new ClothingManager(
+                html, noSubpageSearcher,
+                new SearchCacheStore(cacheFile.resolveSibling("no-subpage-cache.txt")));
+        SearchResponse noSubpageResponse = noSubpageManager.searchFromWeb("工裝", 10);
+        assert !noSubpageResponse.getArticles().isEmpty()
+                && noSubpageResponse.getArticles().get(0).getSubpageGroups().isEmpty()
+                : "Search results should defer subpage discovery until requested";
+        assert noSubpageManager.discoverFashionSubpages(
+                noSubpageResponse.getArticles().get(0), "工裝").getChildren().isEmpty()
+                : "The deferred lookup should return an empty group when no subpages are verifiable";
+    }
+
     private static void verifyLegacyCacheEvidenceIsRejected(Path directory) throws IOException {
         Path cacheFile = directory.resolve("legacy-cache.txt");
         SearchCacheStore store = new SearchCacheStore(cacheFile);
@@ -214,7 +316,7 @@ public class ProductEvidenceIsolationTest {
                 line = String.join("\t", java.util.Arrays.copyOf(fields, fields.length - 2));
             }
             versionOneLines.add(line.replaceFirst(
-                    "^WEAR-FINDER-CACHE\\t5$", "WEAR-FINDER-CACHE\t1"));
+                    "^WEAR-FINDER-CACHE\\t7$", "WEAR-FINDER-CACHE\t1"));
         }
         Files.write(cacheFile, versionOneLines, StandardCharsets.UTF_8);
         byte[] before = Files.readAllBytes(cacheFile);

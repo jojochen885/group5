@@ -3,7 +3,15 @@ package crawler;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,17 +44,29 @@ public class ScrapeRouter {
     private final TavilySearcher tavilySearcher;
 
     private final SoNiceCatalog soNice;
+    private final FastRetailingCatalog fastRetailing;
+    private final Map<String, String> fastRetailingCategoryTitles = new ConcurrentHashMap<>();
 
     public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher) {
-        this(htmlHandler, tavilySearcher, null);
+        this(htmlHandler, tavilySearcher, null, null);
     }
 
     /** Alternate GraphQL endpoint constructor keeps the So Nice parser testable offline. */
     public ScrapeRouter(HTMLHandler htmlHandler, TavilySearcher tavilySearcher, String soNiceEndpoint) {
+        this(htmlHandler, tavilySearcher, soNiceEndpoint, null);
+    }
+
+    /** Alternate category API endpoint supports deterministic local-server tests. */
+    public ScrapeRouter(
+            HTMLHandler htmlHandler,
+            TavilySearcher tavilySearcher,
+            String soNiceEndpoint,
+            String fastRetailingEndpoint) {
         this.htmlHandler = htmlHandler;
         this.tavilySearcher = tavilySearcher;
         this.soNice = soNiceEndpoint == null || soNiceEndpoint.isBlank()
                 ? new SoNiceCatalog(htmlHandler) : new SoNiceCatalog(htmlHandler, soNiceEndpoint);
+        this.fastRetailing = new FastRetailingCatalog(htmlHandler, fastRetailingEndpoint);
     }
 
     // ===== GU / Uniqlo 屬性頁：商品代碼 + 頁面名稱 =====
@@ -95,12 +115,29 @@ public class ScrapeRouter {
 
     /**
      * 展開入口頁（商品列表頁），回傳其中的商品連結與文字，供 URLFrontier.add 使用：
-     * So-nice 的列表是 JS 載入 → 打 GraphQL；其他網站 → 抓 HTML 的 &lt;a href&gt;。
-     * GU / Uniqlo 的列表同樣是 JS 載入且沒有可用介面，這裡會回傳空 List（由呼叫端改用 Tavily 找商品頁）。
+     * So Nice 與 GU／UNIQLO 使用各自的商品目錄 API；其他網站則解析 HTML 連結。
      */
     public List<HTMLHandler.LinkExtractor.LinkInfo> expandHub(String hubUrl, int maxItems) {
+        return expandHub(hubUrl, maxItems, List.of());
+    }
+
+    public List<HTMLHandler.LinkExtractor.LinkInfo> expandHub(
+            String hubUrl, int maxItems, List<String> searchTerms) {
         List<HTMLHandler.LinkExtractor.LinkInfo> out = new java.util.ArrayList<>();
         if (hubUrl == null || htmlHandler == null) return out;
+
+        if (FastRetailingCatalog.isCategoryUrl(hubUrl)) {
+            FastRetailingCatalog.CategoryResult result =
+                    fastRetailing.fetchCategory(hubUrl, maxItems, searchTerms);
+            if (!result.getTitle().isBlank()) {
+                fastRetailingCategoryTitles.put(hubUrl, result.getTitle());
+            }
+            if (!result.isSuccessful()) return out;
+            for (FastRetailingCatalog.Item item : result.getItems()) {
+                out.add(new HTMLHandler.LinkExtractor.LinkInfo(item.getUrl(), item.getTitle()));
+            }
+            return out;
+        }
 
         if (SoNiceCatalog.isSoNiceUrl(hubUrl)) {
             int categoryId = SoNiceCatalog.categoryIdOf(hubUrl);
@@ -112,9 +149,7 @@ public class ScrapeRouter {
             return out;
         }
         String lower = hubUrl.toLowerCase(Locale.ROOT);
-        if (lower.contains("uniqlo.com") || lower.contains("gu-global.com")) {
-            return out;
-        }
+        if (lower.contains("uniqlo.com") || lower.contains("gu-global.com")) return out;
         return new HTMLHandler.LinkExtractor().extractLinksInfo(hubUrl, htmlHandler.getHTML(hubUrl));
     }
 
@@ -127,6 +162,74 @@ public class ScrapeRouter {
     /** Returns the cached GraphQL item for a So Nice product URL, if its category was expanded. */
     public SoNiceCatalog.Item knownSoNiceItem(String url) {
         return soNice.lookup(url);
+    }
+
+    public FastRetailingCatalog.Item knownFastRetailingItem(String url) {
+        return fastRetailing.lookup(url);
+    }
+
+    public String fastRetailingCategoryTitle(String categoryUrl) {
+        String title = fastRetailingCategoryTitles.get(categoryUrl);
+        String brand = categoryUrl != null && categoryUrl.toLowerCase(Locale.ROOT).contains("gu-global.com")
+                ? "GU" : "UNIQLO";
+        if (title != null && !title.isBlank()) {
+            return title.regionMatches(true, 0, brand, 0, brand.length())
+                    ? title : brand + " " + title;
+        }
+        String code = FastRetailingCatalog.categoryCodeOf(categoryUrl);
+        return code == null ? brand + " 分類" : brand + " " + code;
+    }
+
+    public String fastRetailingProductDetailApiUrl(String productUrl) {
+        return fastRetailing.productDetailApiUrl(productUrl);
+    }
+
+    public void prefetchFastRetailingProductDetails(List<String> productUrls) {
+        if (productUrls == null || productUrls.isEmpty()) return;
+        Set<String> uniqueUrls = new LinkedHashSet<>(productUrls);
+        ExecutorService executor = Executors.newFixedThreadPool(
+                Math.min(8, uniqueUrls.size()), runnable -> {
+                    Thread thread = new Thread(runnable, "wear-finder-fast-retailing-detail");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        List<Future<?>> requests = new java.util.ArrayList<>();
+        try {
+            for (String productUrl : uniqueUrls) {
+                requests.add(executor.submit(
+                        () -> fetchFastRetailingProductDetails(productUrl)));
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            for (Future<?> request : requests) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new TimeoutException("商品細節 API 預抓超過 20 秒");
+                request.get(remaining, TimeUnit.NANOSECONDS);
+            }
+        } catch (TimeoutException e) {
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch timed out: "
+                    + e.getMessage());
+            for (Future<?> request : requests) request.cancel(true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            for (Future<?> request : requests) request.cancel(true);
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch interrupted.");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            System.err.println("[ScrapeRouter] FastRetailing product-detail prefetch failed: "
+                    + cause.getMessage());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    public String fetchFastRetailingProductDetails(String productUrl) {
+        FastRetailingCatalog.Item item = fastRetailing.lookup(productUrl);
+        if (item == null || !item.tryStartDetailFetch()) {
+            return item == null ? "" : item.getDetailText();
+        }
+        String detailText = fetchAndParseProductApi(productUrl);
+        fastRetailing.storeDetailText(productUrl, detailText);
+        return detailText;
     }
 
     /**
@@ -177,6 +280,11 @@ public class ScrapeRouter {
         SoNiceCatalog.Item soNiceItem = soNice.lookup(targetUrl);
         if (soNiceItem != null) {
             return soNiceItem.title;
+        }
+        FastRetailingCatalog.Item fastRetailingItem = fastRetailing.lookup(targetUrl);
+        if (fastRetailingItem != null) {
+            return fastRetailingItem.getTitle() + " "
+                    + String.join(" ", fastRetailingItem.getCategoryNames());
         }
 
         if (isProductUrl(targetUrl)) {
@@ -253,6 +361,7 @@ public class ScrapeRouter {
         if (url == null) {
             return "";
         }
+
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.contains("d.gu-global.com/tw/p/product/detail")
                 || lower.contains("d.uniqlo.com/tw/p/product/detail")) {

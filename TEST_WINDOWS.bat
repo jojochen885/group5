@@ -30,6 +30,9 @@ java -ea -cp bin controller.StyleSearchRelevanceTest || goto :fail
 java -ea -cp bin crawler.DemandwareVariationEndpointTest || goto :fail
 java -ea -cp bin crawler.FashionRelevanceTest || goto :fail
 java -ea -cp bin crawler.ProductEvidenceIsolationTest || goto :fail
+java -ea -cp bin crawler.FastRetailingCatalogTest || goto :fail
+java -ea -cp bin controller.FastRetailingSearchTest || goto :fail
+java -ea -cp bin web.WebServerTest || goto :fail
 java -ea -cp bin BugFixTest || goto :fail
 java -ea -cp bin ui.CategorySearchUITest || goto :fail
 echo All offline tests passed.

@@ -1,5 +1,6 @@
 package controller;
 
+import model.Article;
 import model.Keyword;
 import tree.ClothingItem;
 import java.util.ArrayList;
@@ -45,6 +46,12 @@ public class ClothingFacade {
 
     public ClothingManager getManager() {
         return manager;
+    }
+
+    public Article.SubpageGroup discoverFashionSubpages(
+            Article article, String rawQuery) {
+        ClothingManager outfitWorker = manager != originalManager ? manager : outfitManager;
+        return outfitWorker.discoverFashionSubpages(article, rawQuery);
     }
 
     /**
